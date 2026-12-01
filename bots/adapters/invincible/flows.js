@@ -53,7 +53,7 @@ async function referee(ctx, bot) {
 
 /** Answer whatever the screen is asking — prompts, choosers, the attribute guide, result beats —
  *  until it asks nothing more. Each step goes through the referee first. */
-async function resolve(ctx, bot, { pushChance = 0.3, limit = 40, choose = null, onDialog = null } = {}) {
+async function resolve(ctx, bot, { pushChance = 0.3, limit = 40, choose = null, onDialog = null, attr = null } = {}) {
   // The app chains dialogs on purpose (alert → event check → engage → objective …), so the bound
   // is generous; a real dead loop is the same screen offered again and again.
   let last = "", same = 0;
@@ -89,7 +89,9 @@ async function resolve(ctx, bot, { pushChance = 0.3, limit = 40, choose = null, 
     const picks = await ctx.screen.all("attr-pick");
     if (picks.length) {
       const order = ATTR_ORDER[bot.style] || [];
-      const pick = picks.find((p) => p.attr === order[0]) || picks[Math.floor(ctx.rng.next() * picks.length)];
+      // "lowest": the weakest pool — a likelier failure, so pushes get played.
+      const pick = attr === "lowest" ? picks.slice().sort((x, y) => Number(x.pool) - Number(y.pool))[0]
+        : picks.find((p) => p.attr === order[0]) || picks[Math.floor(ctx.rng.next() * picks.length)];
       ctx.log(bot, `rolls ${pick.attr}`);
       await ctx.screen.tap("attr-pick", { where: { attr: pick.attr } });
       await wait(ctx, 60);

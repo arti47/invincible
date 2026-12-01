@@ -127,7 +127,7 @@ async function playSession(ctx, si) {
       await go(c, "#/home");
       if (await c.need(p, "roll-fab", null, "Roll button:")) {
         await wait(c, 150);
-        await F.resolve(c, p, { pushChance: 0.6 });
+        await F.resolve(c, p, { pushChance: 0.8, attr: "lowest" });
       }
       const before = await bundle(c, p, "social");
       if (!before) return;
@@ -236,6 +236,26 @@ async function fight(ctx, si) {
       await refereeBoard(c, who);
     });
   }
+  // The GM's hazard: an explosion catches a hero (Ch.4 hazards) — damage typed onto the card, so a
+  // hero ends the scene hurt and recovery (Health + STRENGTH) is played below the cap.
+  await ctx.act(g, "sets off a hazard — an explosion catches a hero", async (c) => {
+    await go(c, "#/combat");
+    const heroes = (await c.screen.all("combatant")).filter((x) => x.side === "hero" && Number(x.health) > 0);
+    if (!heroes.length) return;
+    const h = heroes[Math.floor(c.rng.next() * heroes.length)];
+    const amount = Math.ceil(Number(h.max) / 2) + Number(h.armor || 0);
+    c.log(g, `${amount} damage to ${h.name}`);
+    if (!(await c.need(g, "combatant-damage", { where: { id: h.id } }, "Board:"))) return;
+    await wait(c, 120);
+    if (!(await c.screen.has("prompt-input"))) { await c.find("stall", "Damage did not ask how much", "", g); return; }
+    await c.screen.type("prompt-input", String(amount));
+    await c.need(g, "dialog-action", { where: { label: "OK" } }, "Damage:");
+    await wait(c, 200);
+    await F.resolve(c, g);
+    const after = (await c.screen.all("combatant")).find((x) => x.id === h.id);
+    if (after) await c.verify(g, "damage-armor", R.damage({ target: h.name, before: h.health, amount, armor: h.armor, healthafter: after.health }));
+  });
+
   // End the scene: the bundle runs for the active hero; every other hero's player runs theirs.
   let first = null;
   await ctx.act(g, "ends the action scene", async (c) => {

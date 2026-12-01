@@ -749,7 +749,7 @@ function combatantCard(cb, combat, mount, isUp = false) {
         onclick: () => { toggleCombatantForm(cb); save(combat); renderCombat(mount); },
       }, cb.altActive ? "Base form" : "Change form") : null,
       // Damage arrives out of turn, so this one stays live whatever the initiative says.
-      el("button", { class: "btn tiny ghost", onclick: () => damageCombatant(cb, combat, mount) }, "Damage"),
+      el("button", { class: "btn tiny ghost", "data-bot": "combatant-damage", "data-bot-id": cb.id, onclick: () => damageCombatant(cb, combat, mount) }, "Damage"),
       el("button", { class: "btn tiny", "data-bot": "combatant-acted", "data-bot-id": cb.id, onclick: () => { cb.acted = !cb.acted; save(combat); renderCombat(mount); } }, cb.acted ? "Un-act" : "Acted"),
       el("button", { class: "btn tiny ghost", onclick: () => {
         const before = JSON.parse(JSON.stringify(combat));
