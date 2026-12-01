@@ -134,6 +134,9 @@ function fightChoices(combat, mounts) {
       list.push(choice("Use a power", async () => {
         const pick = await chooseModal("Which power?", c.powers.map((p, i) => ({ label: R.powerDisplayName(p), value: i })));
         if (pick === null || pick === undefined) return;
+        // Attack powers (SNARE, BLAST, STUN…) go through the board's attack: target, defence, roll,
+        // damage and condition applied, turn spent. Everything else opens the power sheet.
+        if (R.findPower(c.powers[pick].name)?.attack) return combatActions.power(up.id, mounts.combat, c.powers[pick]);
         usePower(c, c.powers[pick]);
       }, { key: "power", ico: "burst" }));
     }

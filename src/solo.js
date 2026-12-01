@@ -158,7 +158,8 @@ export function soloStageCard() {
 
 /** The closing line of the last session, so returning after a week has a foothold. */
 function lastClosing(state) {
-  const entry = (state.log || []).slice().reverse().find((e) => /^Session closed:/.test(e.text || ""));
+  // state.log is newest first (logEvent unshifts), so the first match is the latest closing line.
+  const entry = (state.log || []).find((e) => /^Session closed:/.test(e.text || ""));
   return entry ? String(entry.text).replace(/^Session closed:\s*/, "") : null;
 }
 
@@ -636,17 +637,17 @@ async function whatHappened(state, mount, preset = null) {
       if (!state.encounter) continue;                       // no exploration scene running
       const r = rollEncounter(state);
       acted = true;
-      report.append(el("h4", { class: "section", text: "Encounter check" }), diceRow(r.faces),
+      put(report, el("h4", { class: "section", text: "Encounter check" }), diceRow(r.faces),
         el("p", { text: `${r.dice} enemy dice → enemy presence ${r.presence.name}.` }));
-      if (r.evidence) report.append(el("p", { class: "muted small", text: r.evidence.text }));
+      if (r.evidence) put(report, el("p", { class: "muted small", text: r.evidence.text }));
       if (r.behaviour) {
-        report.append(el("p", { class: "warn" }, el("strong", { text: `Encounter! ${r.behaviour.name}. ` }), r.behaviour.effect),
+        put(report, el("p", { class: "warn" }, el("strong", { text: `Encounter! ${r.behaviour.name}. ` }), r.behaviour.effect),
           el("p", { class: "small", text: `${r.threat.name} — ${r.threat.examples}` }),
           el("p", { class: "small", text: "The Encounter timer panel now shows the next step." }));
       }
     } else if (step === "timers" || step === "timers+") {
       if (!state.timers.length) {
-        report.append(el("h4", { class: "section", text: "Crisis timers" }),
+        put(report, el("h4", { class: "section", text: "Crisis timers" }),
           el("p", { class: "warn small", text: "None running. Start one — the chapter says always keep at least one going." }));
         continue;
       }
@@ -654,29 +655,29 @@ async function whatHappened(state, mount, preset = null) {
       state.lastTimerLines = [];
       const pace = step === "timers+" ? 1 : 0;
       const rolled = [...state.timers].map((t) => rollTimer(state, t, pace));
-      report.append(el("h4", { class: "section", text: `Crisis timers${pace ? " (+1 die — that took time)" : ""}` }),
+      put(report, el("h4", { class: "section", text: `Crisis timers${pace ? " (+1 die — that took time)" : ""}` }),
         ...rolled.map((x) => botRead(el("p", { text: x.line }), "timer-roll", x.reading)));
     } else if (step === "objective") {
       if (!state.objectives.length) {
-        report.append(el("h4", { class: "section", text: "Objectives" }),
+        put(report, el("h4", { class: "section", text: "Objectives" }),
           el("p", { class: "muted small", text: "None set. Objectives are where solo karma comes from — set one." }));
         continue;
       }
       const live = state.objectives.filter((o) => o.status !== "reached");
-      if (!live.length) { report.append(el("p", { class: "good small", text: "Your objective is already reached — claim its karma." })); continue; }
+      if (!live.length) { put(report, el("p", { class: "good small", text: "Your objective is already reached — claim its karma." })); continue; }
       const which = live.length === 1 ? live[0].id
         : await chooseModal("Which objective moved?", live.map((o) => ({ label: o.name, hint: S.OBJECTIVE_TIMER.ladder.find((l) => l.key === o.status).name, value: o.id })));
       const obj = live.find((o) => o.id === which);
       if (!obj) continue;
       const r = rollObjective(state, obj);
       acted = true;
-      report.append(el("h4", { class: "section", text: `Objective — ${obj.name}` }), diceRow(r.faces),
+      put(report, el("h4", { class: "section", text: `Objective — ${obj.name}` }), diceRow(r.faces),
         r.penalty ? el("p", { class: "warn small", text: `${r.phase.name}: ${r.penalty} progress dice.` }) : null,
         botRead(el("p", { text: r.message }), "objective-roll", r.reading));
     } else if (step === "ally") {
       const live = state.allies.filter((a) => a.status !== "alone");
       if (!live.length) {
-        report.append(el("h4", { class: "section", text: "Allies" }),
+        put(report, el("h4", { class: "section", text: "Allies" }),
           el("p", { class: "muted small", text: state.allies.length ? "You are Alone — there is nobody left to roll for." : "No ally group tracked." }));
         continue;
       }
@@ -697,11 +698,11 @@ async function whatHappened(state, mount, preset = null) {
       const r = rollAlly(state, ally, Number(bonus), fight === true);
       allyDamage += r.damage;
       acted = true;
-      report.append(el("h4", { class: "section", text: `Allies — ${ally.name}` }), diceRow(r.faces), el("p", { text: r.text }));
+      put(report, el("h4", { class: "section", text: `Allies — ${ally.name}` }), diceRow(r.faces), el("p", { text: r.text }));
     } else if (step === "event") {
       const r = rollEventCheck(state);
       acted = true;
-      report.append(el("h4", { class: "section", text: `Event check — ${r.value}` }), botRead(el("p", { text: r.entry.text }), "event-check", r.reading),
+      put(report, el("h4", { class: "section", text: `Event check — ${r.value}` }), botRead(el("p", { text: r.entry.text }), "event-check", r.reading),
         r.extra ? el("p", { class: "lede", text: r.extra }) : null,
         r.rolls ? el("p", { class: "muted small", text: r.rolls }) : null);
     }

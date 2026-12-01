@@ -11,7 +11,9 @@
     "guide": "node docs/build-guide.mjs",
     "probe": "PROBE=1 node tests/run.js",
     "bots": "play-bots run",
-    "bots:quick": "play-bots run --quick"
+    "bots:quick": "play-bots run --quick",
+    "walkthrough": "node bots/adapters/invincible/walkthrough-run.js",
+    "walkthrough:page": "node bots/adapters/invincible/walkthrough-page.js"
   },
   "devDependencies": {
     "playwright-core": "^1.56.1",

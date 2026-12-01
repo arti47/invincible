@@ -1,0 +1,163 @@
+<title>Invincible Solo Walkthrough</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bangers&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday: a player's guide, printed like the comic the app imitates
+   IDEA a trade paperback of the play session: each step a panel, captions in yellow boxes
+   PICTURE the rules board: every rule the bot had to use, as a tile that links to the step that used it
+   COLOUR newsprint ground, ink, process yellow, magenta for what was missed, cyan for links
+   TYPE Bangers display + Atkinson Hyperlegible text (the app's own pair)
+   LAYOUT laptop: title + figures left, rules board right; steps as panels, screenshot beside text. Phone: title, board, panels stacked */
+:root{color-scheme:light dark;--bg:light-dark(#f7f3e8,#14131b);--panel:light-dark(#ffffff,#211f2b);--ink:light-dark(#141414,#f1eee6);--muted:light-dark(#545160,#b7b3c3);--line:light-dark(#141414,#8a8698);--yellow:#ffd400;--yellow-ink:#141414;--magenta:light-dark(#c8006e,#ff4fa8);--cyan:light-dark(#00739f,#4cc3ee);--dot:light-dark(rgba(20,20,20,.09),rgba(255,255,255,.05))}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Atkinson Hyperlegible",system-ui,sans-serif;overflow-x:clip}
+a{color:var(--cyan)}
+.band{padding-block:clamp(24px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{font-family:Bangers,Impact,sans-serif;font-weight:400;letter-spacing:.02em;line-height:1.05;margin:0}
+h1{font-size:clamp(40px,6vw,64px)}
+h2{font-size:clamp(28px,3.4vw,38px)}
+h3{font-size:24px}
+.top{background-color:var(--yellow);background-image:radial-gradient(var(--dot) 1.2px,transparent 1.4px);background-size:9px 9px;color:var(--yellow-ink);border-bottom:3px solid #141414}
+.top .wrap{display:grid;gap:28px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){.top .wrap{grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);align-items:start}}
+.lede{font-size:18px;max-width:34em;margin:.6em 0 1em}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.5em,1fr));gap:10px;margin:0 0 14px}
+.fig{background:#fff;border:3px solid #141414;box-shadow:4px 4px 0 #141414;padding:8px 10px}
+.fig b{display:block;font-family:Bangers,Impact,sans-serif;font-size:38px;line-height:1;font-weight:400}
+.fig span{font-size:14px}
+.how{font-size:14px;margin:0}
+.board{background:#fff;color:#141414;border:3px solid #141414;box-shadow:6px 6px 0 #141414;padding:14px}
+.board h3{font-size:22px}
+.board p{margin:.2em 0 .6em;font-size:14px}
+.group{margin-top:10px}
+.group h4{margin:0 0 4px;font-size:13px;font-weight:700}
+.tiles{display:flex;flex-wrap:wrap;gap:4px}
+.tile{display:inline-flex;align-items:center;gap:4px;font-size:13px;line-height:1.2;padding:3px 7px;border:2px solid #141414;background:#141414;color:#fff;text-decoration:none;border-radius:2px}
+.tile:hover,.tile:focus-visible{background:#00739f;border-color:#00739f;outline:none}
+.tile i{font-style:normal;font-size:11px;opacity:.75}
+.tile.miss{background:repeating-linear-gradient(135deg,#fff 0 4px,#ffd6ea 4px 8px);color:#8a004b;border-color:#c8006e;cursor:help}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;margin-top:10px}
+nav.chapters{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);border-bottom:2px solid var(--line)}
+nav.chapters .row{display:flex;gap:6px;overflow-x:auto;padding-block:8px;scrollbar-width:thin}
+nav.chapters a{flex:none;font-size:14px;text-decoration:none;color:var(--ink);border:2px solid var(--line);padding:4px 10px;border-radius:2px;background:var(--panel)}
+nav.chapters a:hover{background:var(--yellow);color:#141414}
+.chapter{margin:36px 0 12px}
+.chapter h2 span{color:var(--magenta)}
+.step{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;background:var(--panel);border:3px solid var(--line);box-shadow:5px 5px 0 var(--line);padding:14px;margin:0 0 18px}
+@media(min-width:720px){.step{grid-template-columns:230px minmax(0,1fr)}}
+.shot{display:block;border:2px solid var(--line);border-radius:14px;overflow:hidden;background:#000;align-self:start;max-width:260px}
+.shot img{display:block;width:100%;height:auto}
+.num{font-family:Bangers,Impact,sans-serif;font-size:20px;color:var(--magenta)}
+.step h3{margin:2px 0 8px}
+.caption{background:var(--yellow);color:#141414;border:2px solid #141414;padding:8px 12px;margin:0 0 10px;font-size:16px;max-width:42em}
+.caption:empty{display:none}
+.did{font-size:14px;color:var(--muted);margin:0 0 8px;overflow-wrap:anywhere}
+.did b{color:var(--ink)}
+.roll{margin:6px 0}
+.roll .lab{font-size:14px;margin-right:6px}
+.dice{display:inline-flex;flex-wrap:wrap;gap:3px;vertical-align:middle}
+.die{display:inline-grid;place-items:center;width:24px;height:24px;border:2px solid var(--line);border-radius:5px;font-weight:700;font-size:14px;background:var(--panel);font-variant-numeric:tabular-nums}
+.die.s{background:var(--yellow);color:#141414;border-color:#141414}
+.die.o{background:var(--magenta);color:#fff;border-color:var(--magenta)}
+.roll em{font-size:13px;color:var(--muted);margin-left:6px}
+.rec{margin:6px 0 8px;padding:0;list-style:none;font-size:14px}
+.rec li{border-left:3px solid var(--cyan);padding-left:8px;margin:3px 0}
+.note{font-size:15px;margin:0 0 8px;max-width:44em}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.chip{font-size:12px;border:1.5px solid var(--line);padding:1px 6px;border-radius:2px;background:var(--bg)}
+.chip.first{background:var(--ink);color:var(--bg)}
+.appendix{display:grid;gap:24px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){.appendix{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.appendix ul{padding-left:1.1em;margin:.5em 0}
+.appendix li{margin:.35em 0}
+.small{font-size:14px;color:var(--muted)}
+footer{border-top:2px solid var(--line)}
+@media(prefers-reduced-motion:no-preference){.tile{transition:background .15s}}
+</style>
+
+<header class="band top">
+  <div class="wrap">
+    <div>
+      <h1>Invincible Solo Walkthrough</h1>
+      <p class="lede" id="lede">A bot played a whole Crisis Mode campaign through the real app, pressing the same buttons a player does. Every die was rolled by the app.</p>
+      <div class="figs" id="figs"></div>
+      <p class="how" id="how"></p>
+    </div>
+    <section class="board" aria-labelledby="bh">
+      <h3 id="bh">Every rule, used once</h3>
+      <p>Each tile is a rule from the book. Dark tiles link to the step that used it first; striped tiles were not reached (hover for why).</p>
+      <div id="board"></div>
+      <div class="legend"><span><span class="tile" style="pointer-events:none">used <i>#12</i></span></span><span><span class="tile miss" style="pointer-events:none">not reached</span></span></div>
+    </section>
+  </div>
+</header>
+<nav class="chapters band" style="padding-block:0" aria-label="Chapters"><div class="wrap row" id="nav"></div></nav>
+<main class="band" style="padding-top:8px"><div class="wrap" id="steps"></div></main>
+<section class="band" aria-labelledby="ah"><div class="wrap">
+  <h2 id="ah">Appendix</h2>
+  <div class="appendix">
+    <div><h3>What the walkthrough found and fixed</h3><ul id="findings"></ul></div>
+    <div><h3>Rules not reached</h3><p class="small">Things the dice or this hero's build never called for in this run. Nothing here was faked.</p><ul id="missed"></ul></div>
+  </div>
+</div></section>
+<footer class="band"><div class="wrap small" id="foot"></div></footer>
+
+<script>
+{
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const GROUPS = [
+  ["Making the hero", ["rank", "solo-build", "archetype", "attributes", "derived-maxima", "slugfest-damage", "powers-levels", "power-source", "talents", "drawbacks", "trade-talent", "occupation", "identity"]],
+  ["Dice", ["pool-size", "d6-faces", "success-one-six", "stunts", "push", "push-legal", "double-push", "help", "opposed", "attribute-guide", "reputation"]],
+  ["Gear & money", ["purchase-auto", "purchase-restricted", "purchase-roll", "purchase-pool", "purchase-barter", "purchase-loan"]],
+  ["Fighting", ["draw-initiative", "initiative", "actions", "attack-slugfest", "attack-shooting", "attack-charge", "dodge", "counterattack", "power-attack", "condition-immobilised", "add-combatant", "minions", "huge", "damage-armor", "vitals-bounds"]],
+  ["Hurt and recovering", ["crit-roll", "crit-penalty", "rally", "stressed-out", "solo-recovery", "recovery", "social-scene"]],
+  ["Crisis Mode", ["crisis-alert", "location-engine", "event-check", "crisis-start", "crisis-timer", "crisis-fires", "crisis-level-range", "crisis-event-band", "opportunity", "binary-engine", "complex", "objective-start", "objective-distance", "objective-timer", "objective-karma", "ally-start", "ally-timer", "encounter-start", "encounter-timer", "spotting", "escape", "encounter-reset", "movement-mode", "resolve-crisis", "head-home", "stop-tonight"]],
+  ["Karma, team & record", ["karma-floor", "karma-net", "karma-spend", "training-discount", "team", "journal", "journal-write", "fiction"]],
+];
+const go = async () => {
+  const [meta, steps, rules] = await Promise.all(["meta.json", "steps.json", "rules.json"].map((f) => fetch(f).then((r) => r.json())));
+  const byId = Object.fromEntries(rules.map((r) => [r.id, r]));
+  const seen = new Set();
+  const groups = GROUPS.map(([name, ids]) => [name, ids.filter((id) => byId[id] && !seen.has(id) && seen.add(id))]);
+  const rest = rules.filter((r) => !seen.has(r.id)).map((r) => r.id);
+  if (rest.length) groups.push(["Other", rest]);
+  const tile = (r) => r.step != null
+    ? `<a class="tile" href="#s-${r.step || 1}" title="${esc(r.rule)} — ${esc(r.cite)}">${esc(r.id)} <i>${r.step ? "#" + r.step : "all"}</i></a>`
+    : `<span class="tile miss" tabindex="0" title="${esc(r.rule)} — ${esc(r.why)}">${esc(r.id)}</span>`;
+  document.getElementById("board").innerHTML = groups.map(([name, ids]) => `<div class="group"><h4>${esc(name)}</h4><div class="tiles">${ids.map((id) => tile(byId[id])).join("")}</div></div>`).join("");
+  const issues = new Set(steps.map((s) => (/Issue #(\d)/.exec(s.ch) || [])[1]).filter(Boolean)).size || 2;
+  document.getElementById("figs").innerHTML = [[meta.steps, "steps"], [`${meta.covered}/${meta.total}`, "rules used"], [meta.findings.length, "app fixes"], [meta.errors, "page errors"]]
+    .map(([v, l]) => `<div class="fig"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("");
+  document.getElementById("how").textContent = `Hero: Upholder, a Vigilante built by hand in the wizard. Seed ${meta.seed}: the run replays exactly. Phone screenshots at 390px.`;
+  const chapters = [...new Set(steps.map((s) => s.ch))];
+  document.getElementById("nav").innerHTML = chapters.map((c, i) => `<a href="#ch-${i}">${esc(c)}</a>`).join("");
+  const firstUse = Object.fromEntries(rules.filter((r) => r.step).map((r) => [r.id, r.step]));
+  const die = (v) => `<span class="die${v === "6" ? " s" : v === "1" ? " o" : ""}">${esc(v)}</span>`;
+  let html = "", cur = null;
+  for (const s of steps) {
+    if (s.ch !== cur) { cur = s.ch; const i = chapters.indexOf(cur); const [n, t] = cur.split(" · "); html += `<div class="chapter" id="ch-${i}"><h2><span>${esc(n)}</span> · ${esc(t || "")}</h2></div>`; }
+    const rolls = s.dice.map((d) => `<div class="roll"><span class="lab">${esc(d.label)}</span>${d.dice ? `<span class="dice">${String(d.dice).split(",").filter(Boolean).map(die).join("")}</span>` : ""}${d.note ? `<em>${esc(d.note)}</em>` : ""}</div>`).join("");
+    const chips = s.rules.map((r) => `<span class="chip${firstUse[r] === s.n ? " first" : ""}" title="${esc(byId[r] ? byId[r].rule + " — " + byId[r].cite : r)}">${esc(r)}</span>`).join("");
+    html += `<article class="step" id="s-${s.n}">
+      ${s.shot ? `<a class="shot" href="${esc(s.shot)}"><img loading="lazy" width="390" height="844" src="${esc(s.shot)}" alt="Screen at step ${s.n}: ${esc(s.title)}"></a>` : "<div></div>"}
+      <div><div class="num">Step ${s.n}</div><h3>${esc(s.title)}</h3>
+        <p class="caption">${esc(s.story)}</p>
+        ${s.actions.length ? `<p class="did"><b>Pressed:</b> ${s.actions.map(esc).join(" \u2192 ")}</p>` : ""}
+        ${rolls}
+        ${s.record.length ? `<ul class="rec">${s.record.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
+        ${s.note ? `<p class="note">${esc(s.note)}</p>` : ""}
+        ${chips ? `<div class="chips">${chips}</div>` : ""}
+      </div></article>`;
+  }
+  document.getElementById("steps").innerHTML = html;
+  document.getElementById("findings").innerHTML = meta.findings.map((f) => `<li>${esc(f)}</li>`).join("") || "<li>None.</li>";
+  document.getElementById("missed").innerHTML = rules.filter((r) => r.step == null).map((r) => `<li><b>${esc(r.id)}</b> — ${esc(r.rule)} <span class="small">(${esc(r.cite)})</span><br><span class="small">${esc(r.why)}</span></li>`).join("") || "<li>None.</li>";
+  document.getElementById("foot").textContent = `Recorded ${new Date(meta.at).toLocaleString()} by the play-bots walkthrough (npm run walkthrough, seed ${meta.seed}). A personal play aid built from the owner's own rulebook; mechanics are paraphrased.`;
+  if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
+};
+go().catch((e) => { document.getElementById("steps").textContent = "Could not load the walkthrough data: " + e.message; });
+}
+</script>
