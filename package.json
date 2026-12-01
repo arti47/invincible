@@ -2,16 +2,19 @@
   "name": "invincible-player",
   "version": "1.0.0",
   "private": true,
-  "description": "Player-character app for Invincible \u2014 Superhero Roleplaying. No build step; vanilla ES modules.",
+  "description": "Player-character app for Invincible — Superhero Roleplaying. No build step; vanilla ES modules.",
   "type": "module",
   "scripts": {
     "test": "node tests/run.js",
     "playtest": "node tests/playthrough.mjs",
     "serve": "npx --yes http-server -p 8080 -c-1 .",
     "guide": "node docs/build-guide.mjs",
-    "probe": "PROBE=1 node tests/run.js"
+    "probe": "PROBE=1 node tests/run.js",
+    "bots": "play-bots run",
+    "bots:quick": "play-bots run --quick"
   },
   "devDependencies": {
-    "playwright-core": "^1.56.1"
+    "playwright-core": "^1.56.1",
+    "play-bots": "github:arti47/play-bots#v1.2.0"
   }
 }

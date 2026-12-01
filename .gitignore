@@ -3,3 +3,6 @@ node_modules/
 *.log
 tests/.playthrough-seed*.json
 tests/.play-state.json
+# play-bots
+bots/reports/
+bots/.drive/

@@ -159,7 +159,7 @@ export function toggleCombatantForm(cbt) {
   return cbt;
 }
 
-function guessArmor(p) {
+export function guessArmor(p) {
   const text = (p.powers || []).join(" ");
   const m = /Armor\s+(\d)/.exec(text);
   return m ? Number(m[1]) : 0;
@@ -520,8 +520,14 @@ export function syncHeroCombatants(combat) {
 /** Damage lands on the board: minions drop one per point, heroes route through the crit engine. */
 export function applyAttackDamage(target, amount, combat, stunts = []) {
   const after = Math.max(0, amount - (target.armor || 0));
+  const before = target.health;
   // Every blow that lands is also a line in the record — the story screen reads the fight from it.
-  const say = (text, opts) => { showToast(text, opts); Journal.record({ kind: "state", text }); };
+  // `detail.bot` carries the numbers for the play bots' referee (shown nowhere).
+  const say = (text, opts) => {
+    showToast(text, opts);
+    Journal.record({ kind: "state", text, detail: { bot: { name: "damage", target: target.name, before, amount, armor: target.armor || 0,
+      healthafter: target.health, minion: target.minionCount > 0 ? 1 : 0, hero: target.refId ? 1 : 0 } } });
+  };
   if (target.minionCount > 0) {
     target.health = Math.max(0, target.health - after);
     say(`${after} minion(s) down. ${target.health} remain.`, { variant: "good" });

@@ -394,7 +394,7 @@ export function openAttributeGuide(c = Store.activeCharacter()) {
     const mod = Derived.attributeModifier(c, a.key);
     const use = D.ATTRIBUTE_USES[a.key];
     const detail = el("details", { class: "attr-use" },
-      el("summary", {},
+      el("summary", { "data-bot": "attr-pick", "data-bot-attr": a.key, "data-bot-pool": pool },
         el("span", { class: "attr-use-name", text: a.name }),
         el("span", { class: "attr-use-pool", text: `${pool} dice` }),
         mod ? el("span", { class: "attr-use-mod warn", text: `${mod > 0 ? "+" : ""}${mod}` }) : null),
@@ -403,7 +403,7 @@ export function openAttributeGuide(c = Store.activeCharacter()) {
         u.text, " ",
         el("a", { class: "rules-link", href: `#/rules/${u.rule}` }, "rules")))),
       el("div", { class: "row-actions" },
-        el("button", { class: "btn primary", onclick: () => { m.close(); rollAttribute(c, a.key); } }, `Roll ${a.name}`)));
+        el("button", { class: "btn primary", "data-bot": "attr-roll", "data-bot-attr": a.key, onclick: () => { m.close(); rollAttribute(c, a.key); } }, `Roll ${a.name}`)));
     body.append(detail);
   }
 

@@ -59,10 +59,10 @@ export function modal({ title, body, actions = [], dismissible = true, size = ""
       resolveBeat(value);
     };
     for (const a of actions) {
-      footer.append(el("button", { class: `btn ${a.variant || ""}`,
+      footer.append(el("button", { class: `btn ${a.variant || ""}`, "data-bot": "dialog-action", "data-bot-label": a.label, "data-bot-primary": a.variant === "primary" ? "1" : null,
         onclick: () => { const r = a.onClick ? a.onClick(close) : undefined; if (!a.keepOpen) close(r === undefined ? a.value : r); } }, a.label));
     }
-    if (!actions.length) footer.append(el("button", { class: "btn ghost", onclick: () => close(null) }, "Continue"));
+    if (!actions.length) footer.append(el("button", { class: "btn ghost", "data-bot": "dialog-action", "data-bot-label": "Continue", onclick: () => close(null) }, "Continue"));
     beatHost.add(card, close);
     return { close, body: bodyWrap, promise, dialog: card };
   }
@@ -84,11 +84,11 @@ export function modal({ title, body, actions = [], dismissible = true, size = ""
   const dialog = el("div", { class: `modal ${size}`, role: "dialog", "aria-modal": "true", "aria-label": title || "Dialog" },
     el("div", { class: "modal-head" },
       el("h2", { class: "modal-title", text: title || "" }),
-      dismissible ? el("button", { class: "icon-btn", "aria-label": "Close", onclick: () => close(null) }, icon("close", { size: 18 })) : null),
+      dismissible ? el("button", { class: "icon-btn", "aria-label": "Close", "data-bot": "dialog-close", onclick: () => close(null) }, icon("close", { size: 18 })) : null),
     bodyWrap, footer);
 
   for (const a of actions) {
-    footer.append(el("button", {
+    footer.append(el("button", { "data-bot": "dialog-action", "data-bot-label": a.label, "data-bot-primary": a.variant === "primary" ? "1" : null,
       class: `btn ${a.variant || ""}`,
       onclick: () => { const r = a.onClick ? a.onClick(close) : undefined; if (!a.keepOpen) close(r === undefined ? a.value : r); },
     }, a.label));
@@ -162,8 +162,8 @@ export async function confirmModal(message, { title = "Are you sure?", confirmLa
  */
 export async function promptModal(message, { title = "Enter a value", value = "", placeholder = "", multiline = false, hints = [], suggest = null } = {}) {
   const input = multiline
-    ? el("textarea", { class: "input", rows: 5, placeholder })
-    : el("input", { class: "input", type: "text", placeholder });
+    ? el("textarea", { class: "input", rows: 5, placeholder, "data-bot": "prompt-input" })
+    : el("input", { class: "input", type: "text", placeholder, "data-bot": "prompt-input" });
   input.value = value;
   const wrap = el("div", {}, el("p", { text: message }), input);
   if (suggest) {
@@ -185,12 +185,14 @@ export async function promptModal(message, { title = "Enter a value", value = ""
   return m.promise;
 }
 
-/** A list-of-choices modal. options: [{label, value, hint, icon?}] — icon names an icons.js glyph. */
+/** A list-of-choices modal. options: [{label, value, hint, icon?, bot?}] — icon names an icons.js glyph;
+ *  `bot` is a map of play-bots readings set as invisible data-bot-* attributes on the option. */
 export async function chooseModal(title, options, { allowCancel = true } = {}) {
   const list = el("div", { class: "choice-list" });
   const m = modal({ title, body: list, beat: false, actions: allowCancel ? [{ label: "Cancel", value: null, variant: "ghost" }] : [] });
   options.forEach((o) => {
-    list.append(el("button", { class: `choice ${o.icon ? "has-ico" : ""}`, onclick: () => m.close(o.value) },
+    const readings = Object.fromEntries(Object.entries(o.bot || {}).map(([k, v]) => [`data-bot-${k}`, v]));
+    list.append(el("button", { class: `choice ${o.icon ? "has-ico" : ""}`, "data-bot": "choice", "data-bot-label": o.label, ...readings, onclick: () => m.close(o.value) },
       o.icon ? el("span", { class: "choice-ico", "aria-hidden": "true" }, icon(o.icon, { size: 20 })) : null,
       el("span", { class: "choice-label", text: o.label }),
       o.hint ? el("span", { class: "choice-hint", text: o.hint }) : null));

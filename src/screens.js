@@ -67,7 +67,7 @@ export function renderHome(mount) {
       el("div", { class: "title-art", "aria-hidden": "true" }, skyline(), el("span", { class: "cover-hero" }, heroFigure("#ffd400"))),
       el("h1", { class: "title-logo" }, "Invincible", el("em", { text: "Player" })),
       el("p", { class: "title-tag", text: "You are the hero. The app is the Game Master." }),
-      el("button", { class: "btn primary big title-play", "data-action": "first-issue", onclick: () => firstIssue() }, icon("play", { size: 26 }), " Play"),
+      el("button", { class: "btn primary big title-play", "data-action": "first-issue", "data-bot": "play-first-issue", onclick: () => firstIssue() }, icon("play", { size: 26 }), " Play"),
       el("div", { class: "title-links" },
         el("a", { class: "btn ghost", href: "#/create" }, "Build my own hero"),
         el("button", { class: "btn ghost", onclick: () => openPregens() }, "Play a published hero"),

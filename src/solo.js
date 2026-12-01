@@ -22,6 +22,15 @@ const put = (node, ...kids) => node.append(...kids.flat().filter((k) => k !== nu
 
 const KEY = `${STORAGE_PREFIX}solo`;
 
+/** Bot readings (play-bots): data-bot="name" plus data-bot-* numbers on an element already shown.
+ *  Attributes only — nothing a player sees or does changes. */
+function botRead(node, name, data) {
+  if (!node) return node;
+  node.setAttribute("data-bot", name);
+  for (const [k, v] of Object.entries(data || {})) if (v !== undefined && v !== null) node.setAttribute(`data-bot-${k}`, Array.isArray(v) ? v.join(",") : String(v));
+  return node;
+}
+
 function load() {
   try { return { ...defaults(), ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; } catch { return defaults(); }
 }
@@ -120,7 +129,7 @@ export function soloStageCard() {
     const last = lastClosing(state);
     put(card,
       el("h2", { class: "sr-only", text: `Issue #${issue} — ready to play` }),
-      el("a", { class: "btn primary big title-play", href: "#/story" }, `Start issue #${issue}`),
+      el("a", { class: "btn primary big title-play", href: "#/story", "data-bot": "play-issue" }, `Start issue #${issue}`),
       el("p", { class: "muted small", text: last ? `Last time: ${last}` : "Crisis Mode is your Game Master: it rolls what happens, you say what your hero does." }),
       state.crisisLevel > 0
         ? el("p", { class: "muted small", text: `Crisis level ${state.crisisLevel} — ${phase.name} — carries into tonight.` })
@@ -138,7 +147,7 @@ export function soloStageCard() {
   const headline = state.alertParts?.headline || state.alert;
   put(card,
     el("h2", { class: "sr-only", text: `Issue #${issue} — in play` }),
-    el("a", { class: "btn primary big title-play", href: "#/story" }, `Continue issue #${issue}`),
+    el("a", { class: "btn primary big title-play", href: "#/story", "data-bot": "play-issue" }, `Continue issue #${issue}`),
     el("p", { class: "muted small", text: `In play — step ${step + 1} of 6${headline ? ` · ${headline}` : ""} · crisis level ${state.crisisLevel} (${phase.name}) · ${live} timer${live === 1 ? "" : "s"} running` }),
     el("div", { class: "row-actions" },
       // Knowing how to stop matters as much as knowing how to continue.
@@ -644,9 +653,9 @@ async function whatHappened(state, mount, preset = null) {
       acted = true;
       state.lastTimerLines = [];
       const pace = step === "timers+" ? 1 : 0;
-      for (const t of [...state.timers]) rollTimer(state, t, pace);
+      const rolled = [...state.timers].map((t) => rollTimer(state, t, pace));
       report.append(el("h4", { class: "section", text: `Crisis timers${pace ? " (+1 die — that took time)" : ""}` }),
-        ...state.lastTimerLines.map((l) => el("p", { text: l })));
+        ...rolled.map((x) => botRead(el("p", { text: x.line }), "timer-roll", x.reading)));
     } else if (step === "objective") {
       if (!state.objectives.length) {
         report.append(el("h4", { class: "section", text: "Objectives" }),
@@ -663,7 +672,7 @@ async function whatHappened(state, mount, preset = null) {
       acted = true;
       report.append(el("h4", { class: "section", text: `Objective — ${obj.name}` }), diceRow(r.faces),
         r.penalty ? el("p", { class: "warn small", text: `${r.phase.name}: ${r.penalty} progress dice.` }) : null,
-        el("p", { text: r.message }));
+        botRead(el("p", { text: r.message }), "objective-roll", r.reading));
     } else if (step === "ally") {
       const live = state.allies.filter((a) => a.status !== "alone");
       if (!live.length) {
@@ -692,7 +701,7 @@ async function whatHappened(state, mount, preset = null) {
     } else if (step === "event") {
       const r = rollEventCheck(state);
       acted = true;
-      report.append(el("h4", { class: "section", text: `Event check — ${r.value}` }), el("p", { text: r.entry.text }),
+      report.append(el("h4", { class: "section", text: `Event check — ${r.value}` }), botRead(el("p", { text: r.entry.text }), "event-check", r.reading),
         r.extra ? el("p", { class: "lede", text: r.extra }) : null,
         r.rolls ? el("p", { class: "muted small", text: r.rolls }) : null);
     }
@@ -892,7 +901,7 @@ export function renderSolo(mount) {
     el("div", { class: "movement-modes" },
       el("span", { class: "crisis-label", text: "Moving" }),
       el("div", { class: "chiprow" }, ...S.MOVEMENT_MODES.map((m) => el("button", {
-        class: `chip selectable ${state.mode === m.key ? "selected" : ""}`, title: m.desc,
+        class: `chip selectable ${state.mode === m.key ? "selected" : ""}`, title: m.desc, "data-bot": "movement-mode", "data-bot-mode": m.key,
         onclick: () => { state.mode = m.key; save(state); renderSolo(mount); },
       }, m.name)))),
     el("p", { class: "muted small", text: "Movement mode shifts both the crisis timer and the encounter timer." }),
@@ -1435,6 +1444,8 @@ function rollOpportunityEvent(state, mount) {
 
 export function rollEventCheck(state) {
   state.eventChecks = (state.eventChecks || 0) + 1;
+  const levelBefore = state.crisisLevel || 0;
+  const crisesBefore = (state.crises || []).length;
   const value = roll2d6();
   const entry = tableLookup(S.EVENT_CHECK.entries, value);
   let extra = "";
@@ -1459,14 +1470,15 @@ export function rollEventCheck(state) {
   }
   logEvent(state, `Event check ${value}: ${entry.text}${extra ? ` — ${extra}` : ""}`);
   setOracle(state, `Event check ${value}`, extra || entry.text, rolls || entry.text);
-  return { value, entry, extra, rolls };
+  const reading = { value, levelbefore: levelBefore, levelafter: state.crisisLevel, events: (state.crises || []).length - crisesBefore, opportunity: value >= 11 ? 1 : 0 };
+  return { value, entry, extra, rolls, reading };
 }
 
 function doEventCheck(state, mount) {
   offSequence(state, 1, "an event check");
   const r = rollEventCheck(state);
   save(state);
-  const checkBody = el("div", {}, el("p", { text: r.entry.text }), r.extra ? el("p", { class: "lede", text: r.extra }) : null,
+  const checkBody = el("div", {}, botRead(el("p", { text: r.entry.text }), "event-check", r.reading), r.extra ? el("p", { class: "lede", text: r.extra }) : null,
     r.rolls ? el("p", { class: "muted small", text: r.rolls }) : null,
     r.value <= 4 ? el("p", { class: "muted small", text: "Added to Crises — engage it there to start a timer, or leave it pending." }) : null);
   if (r.value <= 4) sfx(checkBody, "BOOM!", "krak");
@@ -1760,6 +1772,7 @@ async function checkAllTimers(state, mount) {
 
 /** One timer's threat roll. Returns the faces so a single check can also render its dice. */
 export function rollTimer(state, timer, pace = 0) {
+  const levelBefore = state.crisisLevel || 0;
   const ladder = S.CRISIS_TIMER.ladder;
   const idx = ladder.findIndex((l) => l.key === timer.proximity);
   const rung = ladder[idx];
@@ -1778,7 +1791,9 @@ export function rollTimer(state, timer, pace = 0) {
   const line = `${timer.name}: ${dice} dice, ${sixes} sixes → ${ladder[next].name}${fired ? " — IT HAPPENS (crisis level +1)" : ""}`;
   state.lastTimerLines = (state.lastTimerLines || []).concat(line).slice(-8);
   logEvent(state, line);
-  return { faces, sixes, fired, name: ladder[next].name, dice };
+  const reading = { from: rung.key, to: ladder[next].key, dice, faces, sixes, pace, mode: mode.key, fired: fired ? 1 : 0,
+    levelafter: state.crisisLevel, levelbefore: levelBefore };
+  return { faces, sixes, fired, name: ladder[next].name, dice, line, reading };
 }
 
 async function checkTimer(state, timer, mount) {
@@ -1792,7 +1807,7 @@ async function checkTimer(state, timer, mount) {
   modal({ title: fired ? "The timer fires!" : "Timer check",
     body: el("div", {},
       el("div", { class: "dice-row" }, ...faces.map((f) => el("span", { class: `die ${f === 6 ? "six" : f === 1 ? "one" : ""}`, text: String(f) }))),
-      el("p", { text: `${timer.name}: ${dice} dice → ${res.name}.` }),
+      botRead(el("p", { text: `${timer.name}: ${dice} dice → ${res.name}.` }), "timer-roll", res.reading),
       fired ? el("p", { class: "bad", text: "Deal with the consequences, then start another timer — always keep one running. Crisis level +1." }) : null),
     actions: [{ label: "OK", variant: "primary" }] });
   renderSolo(mount);
@@ -1886,6 +1901,7 @@ export function rollObjective(state, obj) {
   const ladder = S.OBJECTIVE_TIMER.ladder;
   const idx = ladder.findIndex((l) => l.key === obj.status);
   const rung = ladder[idx];
+  const fromKey = obj.status;
   const phase = phaseFor(state.crisisLevel);
   const penalty = phase.key === "medium" ? -1 : phase.key === "high" ? -2 : 0;
   const dice = Math.max(1, rung.dice + penalty);
@@ -1906,7 +1922,8 @@ export function rollObjective(state, obj) {
     message = "No progress — consider why this milestone didn't help, or what minor complication appeared.";
   }
   logEvent(state, `Objective "${obj.name}": ${sixes} successes, ${ones} banes. ${message}`);
-  return { faces, sixes, ones, net, message, penalty, phase, dice };
+  const reading = { from: fromKey, to: obj.status, dice, faces, sixes, ones, level: state.crisisLevel };
+  return { faces, sixes, ones, net, message, penalty, phase, dice, reading };
 }
 
 function objectiveCheck(state, obj, mount) {
@@ -1916,7 +1933,7 @@ function objectiveCheck(state, obj, mount) {
     body: el("div", {},
       diceRow(r.faces),
       r.penalty ? el("p", { class: "warn small", text: `${r.phase.name}: ${r.penalty} progress dice.` }) : null,
-      el("p", { text: r.message })),
+      botRead(el("p", { text: r.message }), "objective-roll", r.reading)),
     actions: [{ label: "OK", variant: "primary" }] });
   renderSolo(mount);
 }
@@ -2139,7 +2156,7 @@ function movementPicker(state, mount) {
       m.crisis ? `${m.crisis > 0 ? "+" : ""}${m.crisis} crisis die` : null,
     ].filter(Boolean);
     row.append(el("button", {
-      class: `chip selectable ${state.mode === m.key ? "selected" : ""}`, title: m.desc,
+      class: `chip selectable ${state.mode === m.key ? "selected" : ""}`, title: m.desc, "data-bot": "movement-mode", "data-bot-mode": m.key,
       onclick: () => { state.mode = m.key; logEvent(state, `Moving ${m.name.replace(" (default)", "").toLowerCase()}.`); save(state); renderSolo(mount); },
     }, el("span", { class: "mode-name", text: m.name.replace(" (default)", "") }),
       el("span", { class: "mode-effect", text: bits.length ? bits.join(" · ") : "no modifiers" })));
@@ -2554,7 +2571,7 @@ async function pickEncounterEnemy(state) {
     { label: "Roll one from the book", hint: threat.examples, value: "__roll" },
     { label: "Name it myself", hint: "Established facts beat the table — a blank enemy you fill in", value: "__own" },
     { label: "Nothing yet", hint: "Add it on the Action screen instead", value: "__skip" },
-    ...pool.map((p) => ({ label: p.name, hint: p.desc || p.descriptor || "", value: p.name })),
+    ...pool.map((p) => ({ label: p.name, hint: p.desc || p.descriptor || "", value: p.name, bot: { armor: Combat.guessArmor(p) } })),
   ]);
   if (!pick || pick === "__skip") return null;
   if (pick === "__own") {
