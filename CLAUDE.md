@@ -57,6 +57,8 @@ Answered by defaults per template §4.2 (user directed autonomous execution; def
   content (data or rules text); the 25 rules-accuracy checks (§10) must pass on every change.
 - **Language:** stick to technical terms.
 - **Git:** always merge — branch, `git merge --no-ff` into `main`, push.
+- **Play bots:** the play bots come from `arti47/play-bots` (engine changes go there, never here);
+  only `bots/adapters/invincible/` lives in this repo (§12.9).
 
 ---
 
@@ -501,7 +503,9 @@ buttons; `aria-current` nav. Phone-first, **zero horizontal overflow at 360px**.
 | `tests/`, `package.json`, `package-lock.json` | Headless regression harness (`npm test`), dev-only; the lockfile pins `playwright-core` so the suite is reproducible. `tests/run.js` is the browser suite; `tests/reachability.js` and `tests/coverage.js` are static specs that need no browser and run **first**; `tests/probe.js` drives the real app, clicking every control on every route (§12.5); `tests/playthrough.mjs` plays a whole solo session (`npm run playtest`, §12.7) |
 | `.claude/agents/solo-playtester.md` | The playtester agent: audits a session (mode 1) or plays and writes one (mode 2) |
 | `tests/play.mjs` | Stepwise driver — one beat per invocation, so a caller with judgement can decide and narrate (§12.8) |
-| — | Commands: `npm test` (fast, ~50s) · `npm run probe` (adds the click sweep) · `npm run playtest` (plays a session) · `npm run guide` |
+| `bots/adapters/invincible/` (`index.js`, `flows.js`, `referee.js`), `bots/package.json` | The play-bots adapter (§12.9): solo Crisis Mode through the story screen, the rules inventory, the referee, the mutants. `bots/package.json` scopes CommonJS to `bots/` (the app is ESM). Reports go to `bots/reports/` (gitignored). |
+| `.claude/agents/solo-rpg-playtester.md`, `.claude/skills/play-bots/SKILL.md` | Installed by `play-bots init`: the AI playtester agent and the project skill for the bots |
+| — | Commands: `npm test` (fast, ~50s) · `npm run probe` (adds the click sweep) · `npm run playtest` (plays a session) · `npm run guide` · `npm run bots:quick` / `npm run bots` (play-bots) · `npx play-bots mutate` |
 | `docs/coverage.json`, `docs/COVERAGE.md` | Source-document → code coverage map and the guide to extending it (§12) |
 | `docs/solo-guide.pdf`, `docs/solo-guide.html` | Generated 23-page Solo Play Guide (A4, mono). Rebuild with `npm run guide` |
 | `docs/build-guide.mjs`, `docs/guide-content.mjs` | Guide build script (seeded, drives the real solo engines) + its prose and layout |
@@ -907,6 +911,34 @@ This is what makes the journal a record rather than a log: the app's engines sti
 and generate every oracle result, and the player supplies the only thing they cannot — what it
 meant.
 
+## 12.9 The play bots (`arti47/play-bots`)
+
+Installed 2026-12-01 (`play-bots init`, pinned `github:arti47/play-bots#v1.2.0`; the engine is
+never copied here). Owner's port decisions: **solo Crisis Mode only**; the referee checks the
+**core dice and the Crisis Mode timers**, everything else in the inventory is `manual` or `gap`
+with a reason.
+
+- **How they play:** taps and reads only, through invisible `data-bot` tags (listed at the top of
+  `bots/adapters/invincible/index.js`). The bot presses **Play** on the cold title screen, then plays
+  the story: the style's choice card each beat, a seeded per-session agenda (risky rolls, two fights
+  against armoured foes, objective moves, time jumps, a non-Alert movement mode) so every checked
+  rule is played every run, a line in the balloon now and then, and ends the sitting (Head home or
+  Stop for tonight). It answers every chooser, prompt and result beat, pushing failed rolls.
+- **Referee** (`referee.js`, from §3 — never from `src/`): pool size, D6 faces, one 6 = success,
+  stunts, push (6s and 1s kept, stress = 1s), push legality, damage vs Armor, the event-check bands,
+  the crisis timer (threat dice ± movement mode + pace, steps, firing raises the level), the
+  objective timer (penalty by phase, 1s cancel 6s, net-negative one step back), and vitals bounds.
+- **Mutants:** 7 planted bugs (`npx play-bots mutate`), all caught. Reach depends on the dice, so
+  a mutant whose path the quick run might not hit (an event check of exactly 5) was dropped.
+- **Readings added to the app** (attributes only — nothing a player sees changed): `roll-result`,
+  `event-check`, `timer-roll`, `objective-roll`, a damage reading on the story scene (journal
+  `detail.bot`), the HUD's `hero-vitals`, Armor on an enemy chooser option (`chooseModal` option `bot`).
+- **Run:** `npm run bots:quick` (one 40-beat session, seed 1000) · `npm run bots` (3 sessions, fresh
+  seeds) · `npx play-bots run --seed N` to replay · report `bots/reports/latest/index.html`.
+- **Container note:** the npm registry is unreachable from cloud sessions, so `node_modules/play-bots`
+  was unpacked from the v1.2.0 tag (`git archive`) and `.bin/play-bots` linked by hand; on a normal
+  machine `npm install` does this. The lockfile records the tag's commit.
+
 ## 12.6 Standing rules
 
 - Every bug fix adds a check that would catch its return.
@@ -925,6 +957,7 @@ meant.
 
 | Date | Change | Why | Verification | Cache |
 |---|---|---|---|---|
+| 2026-12-01 | **The play bots, installed and ported (`arti47/play-bots` v1.2.0).** `play-bots init` (run from a local clone — the npm registry is unreachable here): `devDependencies.play-bots` pinned to `#v1.2.0` and recorded in the lockfile, scripts `bots` / `bots:quick`, `.gitignore` lines, the `solo-rpg-playtester` agent and the project skill. `bots/package.json` makes `bots/` CommonJS (the app is ESM). **Port** (owner's answers: solo Crisis Mode only; referee = core dice + Crisis Mode timers): `bots/adapters/invincible/` — the session script (cold Play → the story's cards by play style plus a seeded agenda → end the sitting), a 33-rule inventory (15 checked · 2 manual · 16 gaps, each gap with its reason), `referee.js` written from §3, and 7 mutants. **App changes are invisible tags only:** `data-bot` on the story controls, dialog actions/choices/prompts, the attribute guide, movement-mode chips and the Home play buttons; readings on the roll result, event check, timer and objective rolls, the HUD, a blow's numbers (journal `detail.bot` → the scene) and an enemy option's Armor (`chooseModal` option `bot`; `combat.guessArmor` exported for it). Every finding on the way was a bot mistake, fixed in the bot (HUD read a redraw behind; header movement chips untagged; a long dialog chain under a fixed answer cap); none was an app bug. No rules data, text or engine changed. | Requested: install and port the play bots. | `npm run bots:quick` — pass, 13–14 of 15 checked rules exercised (seeds 1000, 7, 42 all clean); `npx play-bots mutate` — 7/7 caught; `npm test` — 674 passed, 0 failed; `npm run probe` — 684 passed, 0 failed; playtest seeds 1, 5, 11 — 0 stalls, 0 console errors. Checked but not exercised: `minions` (needs a minion fight), `stressed-out` (needs 0 Resolve) — reported by the bots' coverage line, not hidden. | v97 |
 | 2026-11-17 | **A crisis left over from earlier play is no longer handed to a hero who never rolled it.** Reported with a phone screenshot: *Issue #1 · in progress — The crisis: Blackout!* for a hero who had generated no crisis. Root cause: the solo board is one per app (`invincible:solo`), not one per hero, and nothing recorded whose crisis it was — so a board left by a deleted hero, another hero, or a journal-only wipe was shown as the new hero's game. (1) An alert now records `state.heroId`. (2) `soloActions.leftover(hero)` is true when a live crisis belongs to another hero, or (older saves with no `heroId`) when this hero has never played a journal session; the story's cover then says *A crisis is still on the board from <hero>'s game / earlier play* and offers two choices only: **Start fresh** (clears the board — alert, timers, crises, crisis level; journal kept; toast Undo via `Store.snapshot`) and **Take it on** (`adopt`: the crisis becomes this hero's). (3) Cold **Play** (`firstIssue`) clears a board nobody owns, so Issue #1 always starts clean. (4) The story menu offers **Start a fresh crisis** whenever a crisis is live, behind a confirmation. (5) **Defect found by the new check:** with no crisis on the board the v95 cover printed the word "null" (`Element.append` stringifies a null child); its children are now filtered. No rules data, text or engine changed. | Reported. | `npm test` — 674 passed, 0 failed; `npm run probe` — 684 passed, 0 failed; playtest seeds 1, 5, 11 — 0 stalls, 0 console errors. 4 new checks; **proven to fail:** all 4 red against the v95 `src/` (the "no null" clause is reached only through Start fresh, so it fails there with the rest rather than on its own). | v96 |
 | 2026-11-17 | **The story cover names a crisis already in flight.** Reported with a phone screenshot: mid-crisis (step 4 of 6, crisis level 1) the stage read *Issue #1 — Tonight's emergency is one tap away*, which says the game has not started. Cause: with no journal session open the stage falls back to its cover, and the cover only knew "nothing yet" or "Previously…". It now reads *Issue #N · in progress — The crisis: <headline> — Pick a move below to carry on*, and the balloon asks where the hero is right now. The first move opens the next session (v94) and the scene moves on. No rules data, text or engine changed. | Reported. | `npm test` — 670 passed, 0 failed; `npm run probe` — 680 passed, 0 failed; playtest seed 1 — 0 stalls, 0 console errors. 1 new check; **proven to fail:** red against the v94 `story.js`. | v95 |
 | 2026-11-17 | **The story could not start again after Stop for tonight.** Reported: the play screen cannot generate/start a session. Two root causes. (1) **The issue-end splash outlived its moment:** `story.js` kept `splash` in module state, so after Stop for tonight every later visit — Home's Continue issue, the Play tab — opened on "The end… for now" with no choices on screen. The splash now clears on any route change away from the story. (2) **Resuming a paused crisis never opened a journal session:** only a new alert called `Journal.startSession`, so after Stop for tonight (which keeps the alert and timers so the crisis can resume) every later beat was recorded unfiled and the stage, which shows the open session, never moved off its cover. `solo.logEvent` now opens the next session — titled "<headline> (continued)" — the first time anything is logged with no session open, and clears `state.closed`; the closing line itself is written before the session ends, so it never reopens one. No rules data, text or engine changed. | Reported. | `npm test` — 669 passed, 0 failed; `npm run probe` — 679 passed, 0 failed; playtest seeds 1, 5, 11 — 0 stalls, 0 console errors. 2 new checks (splash on close but not on return; resuming opens the next session). **Proven to fail:** both red against the v93 `solo.js`/`story.js` (the splash still up on return, no choices, no session reopened). | v94 |

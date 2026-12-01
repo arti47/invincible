@@ -219,7 +219,7 @@ function diceRow(dice) {
 function beatEl(e) {
   const ico = { note: "pen", roll: "die", solo: "solo", lifecycle: "play", state: "hero" }[e.kind] || "burst";
   const sixes = e.detail?.sixes;
-  return el("article", { class: `beat beat-${e.kind}${e.kind === "roll" ? (sixes ? " ok" : " miss") : ""}` },
+  return el("article", { class: `beat beat-${e.kind}${e.kind === "roll" ? (sixes ? " ok" : " miss") : ""}`, "data-bot": "beat", "data-bot-kind": e.kind },
     el("span", { class: "beat-ico", "aria-hidden": "true" }, icon(ico, { size: 14 })),
     el("div", { class: "beat-main" },
       el("p", { class: e.kind === "note" ? "jr-text written" : "jr-text", text: e.text }),
@@ -269,8 +269,14 @@ function issueNumber(sessionId) {
 
 function sceneEl(e, hero, { animate }) {
   const look = sceneLook(e, hero);
-  const scene = el("section", { class: `vn-scene mood-${look.mood}${animate ? " enter" : ""}`, "aria-label": "This moment" },
+  const scene = el("section", { class: `vn-scene mood-${look.mood}${animate ? " enter" : ""}`, "aria-label": "This moment", "data-bot": "scene", "data-bot-kind": e?.kind || "cover" },
     el("div", { class: "vn-art", "aria-hidden": "true" }, ...look.art));
+  // Bot readings (play-bots) an engine left on the beat (e.g. a blow's numbers): attributes only.
+  const reading = e?.detail?.bot;
+  if (reading) {
+    scene.setAttribute("data-bot-reading", reading.name || "");
+    for (const [k, v] of Object.entries(reading)) if (k !== "name" && v !== undefined && v !== null) scene.setAttribute(`data-bot-${k}`, String(v));
+  }
   const card = el("div", { class: "vn-caption" });
   if (!e) {
     const j = Journal.load();
@@ -319,7 +325,7 @@ function splashEl(hero, sessionId) {
         el("span", {}, el("strong", { text: String(hero.state.karma) }), el("small", { text: "karma" })),
         el("span", {}, el("strong", { text: String(crisisNow().level) }), el("small", { text: "crisis" }))),
       el("div", { class: "vn-splash-actions" },
-        el("button", { class: "btn primary big", "data-choice": "next-issue", onclick: () => { splash = null; schedule(); } }, "Next issue"),
+        el("button", { class: "btn primary big", "data-choice": "next-issue", "data-bot": "next-issue", onclick: () => { splash = null; schedule(); } }, "Next issue"),
         el("a", { class: "btn ghost", href: "#/journal" }, "Read this issue"))));
 }
 
@@ -362,13 +368,19 @@ export function renderStory(mount, { keepScroll = false } = {}) {
     el("small", { text: label }),
     el("span", { class: "vn-bar" }, el("span", { style: `width:${max ? Math.max(0, Math.min(100, (100 * now) / max)) : 0}%` })),
     el("strong", { text: `${now}` }));
-  const strip = el("div", { class: "story-status vn-hud", role: "status" },
+  // Bot readings (play-bots): the hero's tracks and attributes, the crisis level and the step.
+  const A = sum.attributes || {};
+  const strip = el("div", { class: "story-status vn-hud", role: "status", "data-bot": "hero-vitals",
+    "data-bot-health": hero.state.health, "data-bot-healthmax": sum.maxHealth, "data-bot-resolve": hero.state.resolve, "data-bot-resolvemax": sum.maxResolve,
+    "data-bot-karma": hero.state.karma, "data-bot-level": cn.level, "data-bot-step": step + 1, "data-bot-fighting": fighting ? "1" : "",
+    "data-bot-timers": (st.timers || []).length, "data-bot-hero": hero.identity.heroName || "",
+    ...Object.fromEntries(Object.entries(A).map(([k, v]) => [`data-bot-${k}`, v])) },
     meter("health", "Health", hero.state.health, sum.maxHealth),
     meter("resolve", "Resolve", hero.state.resolve, sum.maxResolve),
     el("span", { class: `story-dial ${changed("level")}` }, crisisDial(cn.level, `Crisis level ${cn.level} of 10`)),
     el("span", { class: `story-stat ${changed("step")}` }, el("small", { text: fighting ? "Fight" : `Crisis ${cn.level}` }),
       el("strong", { text: fighting ? `Rd ${combat.round}` : `${step + 1}/6` })),
-    el("button", { class: "icon-btn vn-menu-btn", "aria-label": "Menu", "aria-expanded": sheetOpen === "vn-menu" ? "true" : "false", "aria-controls": "vn-menu", onclick: () => toggleSheet("vn-menu") }, icon("more", { size: 20 })));
+    el("button", { class: "icon-btn vn-menu-btn", "data-bot": "menu", "aria-label": "Menu", "aria-expanded": sheetOpen === "vn-menu" ? "true" : "false", "aria-controls": "vn-menu", onclick: () => toggleSheet("vn-menu") }, icon("more", { size: 20 })));
   const hit = last && hero.state.health < (lastHealth ?? hero.state.health);
   last = status;
   lastHealth = hero.state.health;
@@ -383,7 +395,7 @@ export function renderStory(mount, { keepScroll = false } = {}) {
 
   // ---- the balloon: what does your hero do? Tap to write; never required.
   const q = open || !(st.alert || st.alertParts) ? promptFor(open ? latest : null) : "Where is your hero right now, and what are they doing?";
-  const ta = el("textarea", { class: "input story-text", rows: "3", placeholder: q, "aria-label": q });
+  const ta = el("textarea", { class: "input story-text", rows: "3", placeholder: q, "aria-label": q, "data-bot": "story-text" });
   ta.value = draft;
   ta.addEventListener("input", () => { draft = ta.value; });
   const saveNote = () => {
@@ -397,9 +409,9 @@ export function renderStory(mount, { keepScroll = false } = {}) {
   const write = el("div", { class: `story-write ${writing ? "open" : ""}`, id: "vn-write" },
     el("label", { class: "story-q", text: q }), ta,
     el("div", { class: "row-actions" },
-      el("button", { class: "btn tiny primary", onclick: saveNote }, icon("pen", { size: 14 }), " Write it"),
+      el("button", { class: "btn tiny primary", "data-bot": "write-it", onclick: saveNote }, icon("pen", { size: 14 }), " Write it"),
       el("button", { class: "btn tiny ghost", onclick: () => { writing = false; write.classList.remove("open"); } }, "Not now")));
-  const balloon = el("button", { class: `vn-balloon ${writing ? "hidden" : ""}`, "aria-controls": "vn-write", "aria-expanded": writing ? "true" : "false",
+  const balloon = el("button", { class: `vn-balloon ${writing ? "hidden" : ""}`, "data-bot": "balloon", "aria-controls": "vn-write", "aria-expanded": writing ? "true" : "false",
     onclick: () => { writing = true; write.classList.add("open"); balloon.classList.add("hidden"); ta.focus(); } },
     icon("pen", { size: 16 }), el("span", { text: draft ? `“${draft.slice(0, 40)}${draft.length > 40 ? "…" : ""}”` : q }));
 
@@ -418,7 +430,7 @@ export function renderStory(mount, { keepScroll = false } = {}) {
   const up = fighting ? currentTurn(combat) : null;
   const choices = el("nav", { class: "story-choices", "aria-label": "What happens next" },
     el("p", { class: "story-kicker", text: fighting ? `Round ${combat.round} — ${up?.name ? `${up.name} acts` : "everyone has acted"}` : "What happens next?" }),
-    ...opts.map((o) => el("button", { class: `story-choice ${o.primary ? "primary" : ""}`, "data-choice": o.key, title: o.hint || o.label,
+    ...opts.map((o) => el("button", { class: `story-choice ${o.primary ? "primary" : ""}`, "data-choice": o.key, "data-bot": "story-choice", "data-bot-key": o.key, "data-bot-primary": o.primary ? "1" : null, title: o.hint || o.label,
       "aria-description": o.hint || null, onclick: () => run(o.run) },
       el("span", { class: "choice-ico", "aria-hidden": "true" }, icon(o.ico, { size: 26 })),
       el("strong", { text: o.label }))));
@@ -426,7 +438,7 @@ export function renderStory(mount, { keepScroll = false } = {}) {
   // ---- the menu: everything that is not the next move.
   // A menu item that opens another sheet or the board keeps the screen as it is; one that runs a
   // move closes the menu first and redraws after, like a choice.
-  const menuItem = (label, ico, onclick, extra = {}) => el("button", { class: "vn-menu-item", onclick: () => (extra.stay ? onclick() : run(onclick)), ...extra, stay: null },
+  const menuItem = (label, ico, onclick, extra = {}) => el("button", { class: "vn-menu-item", "data-bot": "menu-item", "data-bot-label": label, onclick: () => (extra.stay ? onclick() : run(onclick)), ...extra, stay: null },
     el("span", { class: "choice-ico", "aria-hidden": "true" }, icon(ico, { size: 20 })), el("span", { text: label }));
   const sheetAttrs = (cls) => ({ class: `vn-sheet ${cls}${sheetOpen === cls ? " open" : ""}`, id: cls, "aria-hidden": sheetOpen === cls ? "false" : "true" });
   const menu = el("div", { ...sheetAttrs("vn-menu"), "aria-label": "Menu" },
@@ -458,7 +470,7 @@ export function renderStory(mount, { keepScroll = false } = {}) {
   // ---- the board drawer: everything the dashboard held, beside the story.
   const board = el("aside", { class: `story-board ${boardOpen ? "open" : ""}`, id: "story-board", "aria-label": "The board", "aria-hidden": boardOpen ? "false" : "true" },
     el("div", { class: "story-board-head" }, el("h2", { text: fighting ? "The fight and the board" : "The board" }),
-      el("button", { class: "icon-btn story-board-close", "aria-label": "Close the board", onclick: closeBoard }, icon("close", { size: 18 }))),
+      el("button", { class: "icon-btn story-board-close", "aria-label": "Close the board", "data-bot": "board-close", onclick: closeBoard }, icon("close", { size: 18 }))),
     fighting ? combatMount : null, boardMount);
   // The board button in the HUD is for wide screens' parity with phones; the menu also opens it.
   strip.insertBefore(el("button", { class: "btn tiny story-board-btn", "aria-expanded": boardOpen ? "true" : "false", "aria-controls": "story-board",

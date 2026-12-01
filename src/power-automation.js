@@ -202,7 +202,12 @@ export function showRollResult(character, r, { damage = null, power = null, onPu
   const diceRow = el("div", { class: "dice-row", "aria-label": `Dice: ${r.dice.join(", ")}` },
     ...r.dice.map((v, i) => dieEl(v, i)));
   const outcome = Roller.describeOutcome(r);
-  const body = el("div", { class: "roll-result" },
+  // Bot readings (play-bots): the numbers a referee re-works from the rules. Invisible.
+  const body = el("div", { class: "roll-result", "data-bot": "roll-result", "data-bot-attr": r.attr || "", "data-bot-base": r.base ?? "",
+    "data-bot-mods": String((r.mods || []).reduce((n, m) => n + (m.value || 0), 0)), "data-bot-pool": r.pool, "data-bot-dice": r.dice.join(","),
+    "data-bot-sixes": r.sixes, "data-bot-ones": r.ones, "data-bot-pushes": r.pushes, "data-bot-stress": r.stressTaken,
+    "data-bot-outcome": r.sixes ? "success" : "failure", "data-bot-stunts": r.sixes > 1 ? r.sixes - 1 : 0,
+    "data-bot-predice": (r.preDice || []).join(","), "data-bot-passive": r.passive ? "1" : "", "data-bot-defending": r.defending ? "1" : "" },
     el("p", { class: "roll-pool", text: `${r.label} — pool ${r.pool}${r.mods.length ? ` (${r.mods.map((m) => `${m.label} ${m.value > 0 ? "+" : ""}${m.value}`).join(", ")})` : ""}` }),
     diceRow,
     el("p", { class: `outcome ${r.sixes ? "good" : "bad"}`, text: outcome }),
@@ -223,6 +228,7 @@ export function showRollResult(character, r, { damage = null, power = null, onPu
     actions.unshift({
       label: "Push the roll", variant: "warn", keepOpen: true,
       onClick: async (close) => {
+        r.preDice = r.dice.slice();
         const manual = Settings.manualDice() ? await askManualFaces() : null;
         const res = Roller.pushRoll(character, r, manual);
         if (!res.ok) { showToast(res.reason, { variant: "warn" }); return; }
