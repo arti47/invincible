@@ -485,6 +485,27 @@ const run = async () => {
   ok("defending costs a quick action but not the turn", turn.defenderActed === false && turn.defenderQuick === false && turn.defenderFull === true);
   ok("no current turn once everyone has acted", turn.roundDone === null);
 
+  // Found by the play bots (table play): Fast Reflexes took the next combatant's card without
+  // removing it from them, so two combatants held the same number; and surprised defenders took
+  // random cards rather than the worst. One deck, cards leave it as they are drawn (§3.17).
+  const deal = await page.evaluate(async () => {
+    const Combat = await import("/src/combat.js");
+    const mk = (id, extra = {}) => ({ id, name: id, side: "adversary", card: null, acted: false, health: 5, ...extra });
+    let dupes = 0, outOfRange = 0, surprisedNotWorst = 0;
+    for (let t = 0; t < 300; t++) {
+      const cs = [mk("H1", { side: "hero", fastReflexes: true }), mk("H2", { side: "hero", fastReflexes: true }), mk("N1", { fastReflexes: true }), mk("N2"), mk("S1", { surprised: true }), mk("S2", { surprised: true })];
+      Combat.drawInitiative({ combatants: cs });
+      const cards = cs.map((c) => c.card);
+      if (new Set(cards).size !== cards.length) dupes++;
+      if (cards.some((n) => !(n >= 1 && n <= 10))) outOfRange++;
+      const s = cs.filter((c) => c.id[0] === "S").map((c) => c.card).sort((a, b) => a - b).join(",");
+      if (s !== "9,10") surprisedNotWorst++;
+    }
+    return { dupes, outOfRange, surprisedNotWorst };
+  });
+  ok("initiative: no two combatants share a card, Fast Reflexes included (300 deals)", deal.dupes === 0 && deal.outOfRange === 0, JSON.stringify(deal));
+  ok("initiative: surprised combatants take the worst cards", deal.surprisedNotWorst === 0, JSON.stringify(deal));
+
   const attackGate = await page.evaluate(async () => {
     const Combat = await import("/src/combat.js");
     const mk = (id, card) => ({ id, name: id, card, acted: false, health: 5, maxHealth: 5, resolve: 3,

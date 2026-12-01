@@ -17,7 +17,14 @@
 const F = require("./flows");
 const R = require("./referee");
 
-const MODES = ["solo"];   // new modes go at the end (seeds derive from the index)
+const T = require("./table");
+
+// New modes go at the end (seeds derive from the index). Table modes: one device passed round a
+// table — a GM bot plus 1–4 heroes (owner, 2026-12-01: table play on one device; Firebase
+// phone-each play is not driven, FIREBASE_ENABLED is off).
+const MODES = ["solo", "table-1", "p2-gm", "p3-gm", "p4-gm"];
+const HEROES = { "table-1": 1, "p2-gm": 2, "p3-gm": 3, "p4-gm": 4 };
+const isTable = (m) => m in HEROES;
 
 module.exports = {
   name: "Invincible Player",
@@ -29,8 +36,11 @@ module.exports = {
   quickModes: MODES,
   quick: { sessions: 1, beats: 40 },
   full: { sessions: 3, beats: 60 },
-  modeLabel: (m) => ({ solo: "Solo · Crisis Mode (story screen)" }[m] || m),
-  seats: () => [{ role: "player", seat: 1 }],
+  modeLabel: (m) => ({ solo: "Solo · Crisis Mode (story screen)", "table-1": "Table · one hero + GM, one device",
+    "p2-gm": "Table · 2 heroes + GM, one device", "p3-gm": "Table · 3 heroes + GM, one device", "p4-gm": "Table · 4 heroes + GM, one device" }[m] || m),
+  seats: (m) => (isTable(m)
+    ? [{ role: "gm", seat: 0 }, ...Array.from({ length: HEROES[m] }, (_, i) => ({ role: "player", seat: i + 1 }))]
+    : [{ role: "player", seat: 1 }]),
   network: () => null,
 
   // A fresh device: no service worker cache surprises, motion off so captions don't type.
@@ -51,7 +61,7 @@ module.exports = {
     { id: "push-legal", rule: "No push at 0 Resolve, on a passive roll, or as the defender", cite: "Ch.4 · §3.1", status: "checked" },
     { id: "double-push", rule: "Compelling/Coordinated/… allow a second push on their attribute", cite: "Ch.3 · §3.1", status: "gap", why: "Needs the hero's talents on screen; the quick build rarely has one" },
     { id: "help", rule: "Up to 3 helpers, +1 die each (Supportive +2)", cite: "Ch.4 · §3.1", status: "gap", why: "Solo play rarely has a helper; not driven yet" },
-    { id: "opposed", rule: "Opposed: the active side needs a success and more 6s; ties fail", cite: "Ch.4 · §3.2", status: "gap", why: "Block/dodge readings not tagged in the fight dialog yet" },
+    { id: "opposed", rule: "Opposed: each defender 6 cancels an attacker 6; ties fail; a block with more 6s counterattacks", cite: "Ch.4 · §3.2", status: "checked" },
     // Ch.4 harm (§3.5, §3.10, §3.11)
     { id: "damage-armor", rule: "Armor subtracts from each damage instance; Health stops at 0", cite: "Ch.4 · §3.10", status: "checked" },
     { id: "vitals-bounds", rule: "Health and Resolve stay between 0 and their maxima", cite: "Ch.2 · §3.5", status: "checked" },
@@ -59,10 +69,10 @@ module.exports = {
     { id: "slugfest-damage", rule: "Slugfest damage = ceil(STR/2); STRIKE / EMANATION / SIZE ALTERATION never combine", cite: "Ch.2 · §3.5", status: "gap", why: "Attack damage source not tagged yet" },
     { id: "crit-roll", rule: "Broken: D6 + excess damage on the crit table; +1 per existing crit", cite: "Ch.4 · §3.9–3.10", status: "gap", why: "Crit roll readings not tagged yet" },
     { id: "rally", rule: "Rally (crit ≤ 8): PRESENCE roll, 1 Health per 6", cite: "Ch.4 · §3.10", status: "gap", why: "Not driven by the bots yet" },
-    { id: "recovery", rule: "After an action scene recover Health = STRENGTH; a social scene recovers Resolve = PRESENCE", cite: "Ch.4 · §3.11", status: "gap", why: "Before/after vitals across the bundle not compared yet" },
+    { id: "recovery", rule: "After an action scene recover Health = STRENGTH; a social scene recovers Resolve = PRESENCE (capped)", cite: "Ch.4 · §3.11", status: "checked" },
     { id: "stressed-out", rule: "At 0 Resolve you act normally but cannot push", cite: "§3.3", status: "checked" },
     // Combat (§3.17)
-    { id: "initiative", rule: "Initiative cards 1–10 each round; lowest acts first", cite: "Ch.4 · §3.17", status: "gap", why: "Initiative cards live in the board drawer, not read by the bots" },
+    { id: "initiative", rule: "Initiative cards 1–10 each round, one each; lowest unacted acts first", cite: "Ch.4 · §3.17", status: "checked" },
     { id: "actions", rule: "One full + one quick action, or two quick", cite: "Ch.4 · §3.17", status: "manual", why: "Narrative pacing — the story offers one move per turn" },
     { id: "minions", rule: "Minion group Health = number of minions; 1 damage = 1 down; no crits", cite: "Ch.4 · §3.17", status: "checked" },
     { id: "huge", rule: "Huge creatures are immune to some stunts and cannot be grappled", cite: "Ch.4 · §3.17", status: "gap", why: "Not driven" },
@@ -77,6 +87,7 @@ module.exports = {
     { id: "binary-engine", rule: "Binary Response Engine D6: 1 strong no … 6 strong yes", cite: "Ch.9 · §3.20", status: "gap", why: "Oracle answer not tagged yet" },
     { id: "objective-karma", rule: "Reached objectives pay their karma (6/4/2/1 by starting distance)", cite: "Ch.9 · §3.20", status: "gap", why: "Karma before/after Head home not compared yet" },
     { id: "karma-floor", rule: "Karma never goes below 0", cite: "Ch.2 · §3.3", status: "checked" },
+    { id: "karma-net", rule: "End of session: +1 per karma question answered yes (overcoming the flaw 2), −1 per bad-karma yes; floor 0", cite: "Ch.2 · §3.3", status: "checked" },
     { id: "solo-recovery", rule: "A broken solo hero acts at −1 die and may rally on a memory", cite: "Ch.9 · §3.20", status: "gap", why: "Not driven" },
     { id: "fiction", rule: "Narrate what the dice mean", cite: "Ch.1", status: "manual", why: "Story judgement — the AI player reads it, not the referee" },
   ],
@@ -89,6 +100,11 @@ module.exports = {
     { id: "timer-extra-step", rule: "crisis-timer", file: "src/solo.js", find: "const next = Math.min(ladder.length - 1, idx + sixes);", replace: "const next = Math.min(ladder.length - 1, idx + sixes + 1);" },
     { id: "timer-ignores-mode", rule: "crisis-timer", file: "src/solo.js", find: "const dice = Math.max(1, rung.dice + mode.crisis + pace);", replace: "const dice = Math.max(1, rung.dice + pace);" },
     { id: "objective-ones-ignored", rule: "objective-timer", file: "src/solo.js", find: "const net = sixes - ones;", replace: "const net = sixes;" },
+    { id: "initiative-highest-first", rule: "initiative", file: "src/combat.js", find: "return combat.combatants.find((c) => !c.acted && c.health > 0", replace: "return [...combat.combatants].reverse().find((c) => !c.acted && c.health > 0" },
+    { id: "initiative-card-reused", rule: "initiative", file: "src/combat.js", find: "const draw = () => (deck.length ? deck.pop() :", replace: "const draw = () => (deck.length ? deck[deck.length - 1] :" },
+    { id: "block-no-cancel", rule: "opposed", file: "src/roller.js", find: "remainingSixes: Math.max(0, attackRoll.sixes - blockRoll.sixes),", replace: "remainingSixes: attackRoll.sixes," },
+    { id: "rest-heals-extra", rule: "recovery", file: "src/combat.js", find: "ch.state.health = Math.min(Derived.maxHealth(ch), ch.state.health + heal);", replace: "ch.state.health = Math.min(Derived.maxHealth(ch), ch.state.health + heal + 1);" },
+    { id: "karma-ignores-bad", rule: "karma-net", file: "src/combat.js", find: "ch.state.karma = Math.max(D.KARMA.floor, ch.state.karma + gained - lost);", replace: "ch.state.karma = Math.max(D.KARMA.floor, ch.state.karma + gained);" },
     { id: "armor-ignored", rule: "damage-armor", file: "src/combat.js", find: "const after = Math.max(0, amount - (target.armor || 0));", replace: "const after = Math.max(0, amount);" },
   ],
 
@@ -97,6 +113,7 @@ module.exports = {
 
   // Cold start: the title screen's one Play button rolls a legal hero and opens Issue #1.
   async setup(ctx) {
+    if (isTable(ctx.mode)) return T.setup(ctx);
     const p = ctx.bots[0];
     await ctx.act(p, "opens the app and presses Play", async (c) => {
       await c.screen.waitFor("play-first-issue", null, 4000);
@@ -109,6 +126,7 @@ module.exports = {
   },
 
   async playSession(ctx, si) {
+    if (isTable(ctx.mode)) return T.playSession(ctx, si);
     const p = ctx.bots[0];
     const style = ctx.style(p) || {};
     // Back into the story from Home (the second session onwards comes in this way).
@@ -195,6 +213,11 @@ module.exports = {
 
   async invariants(ctx) {
     const out = [];
+    if (isTable(ctx.mode)) {
+      const wide2 = await ctx.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth).catch(() => 0);
+      if (wide2 > 2) out.push({ message: `The page scrolls sideways (${wide2}px)` });
+      return out.concat(await T.invariants(ctx));
+    }
     const wide = await ctx.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth).catch(() => 0);
     if (wide > 2) out.push({ message: `The page scrolls sideways (${wide}px)` });
     const h = await ctx.screen.read("hero-vitals");

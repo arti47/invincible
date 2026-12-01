@@ -29,7 +29,8 @@ const key = (o) => JSON.stringify(Object.entries(o).filter(([k]) => k !== "_i" &
 /** Read every visible reading once and put it through the referee. */
 async function referee(ctx, bot) {
   const seen = (bot.mem.seen = bot.mem.seen || new Set());
-  const hero = await ctx.screen.read("hero-vitals");
+  // Solo reads the story HUD; table play the app header's HUD (the active hero).
+  const hero = (await ctx.screen.read("hero-vitals")) || (await ctx.screen.read("hero-hud"));
   const once = (name, o) => { const k = name + key(o); if (seen.has(k)) return false; seen.add(k); return true; };
 
   for (const r of await ctx.screen.all("roll-result")) {
@@ -52,12 +53,13 @@ async function referee(ctx, bot) {
 
 /** Answer whatever the screen is asking — prompts, choosers, the attribute guide, result beats —
  *  until it asks nothing more. Each step goes through the referee first. */
-async function resolve(ctx, bot, { pushChance = 0.3, limit = 40 } = {}) {
+async function resolve(ctx, bot, { pushChance = 0.3, limit = 40, choose = null, onDialog = null, attr = null } = {}) {
   // The app chains dialogs on purpose (alert → event check → engage → objective …), so the bound
   // is generous; a real dead loop is the same screen offered again and again.
   let last = "", same = 0;
   for (let n = 0; n < limit; n++) {
     await referee(ctx, bot);
+    if (onDialog) await onDialog(ctx, bot);
     const sig = JSON.stringify([await ctx.screen.all("choice"), await ctx.screen.all("dialog-action"), await ctx.screen.has("prompt-input")].map((x) => (Array.isArray(x) ? x.map((y) => y.label) : x)));
     same = sig === last ? same + 1 : 0; last = sig;
     if (same >= 4) { await ctx.find("stall", "The same dialog came back 5 times in a row", sig.slice(0, 200), bot); await ctx.screen.closeDialogs(4); return; }
@@ -74,7 +76,7 @@ async function resolve(ctx, bot, { pushChance = 0.3, limit = 40 } = {}) {
       // damage-vs-Armor rule is tested with Armor above 0.
       const armoured = choices.filter((c) => Number(c.armor) > 0);
       const pool = armoured.length && ctx.rng.next() < 0.75 ? armoured : choices;
-      const pick = pool[Math.floor(ctx.rng.next() * pool.length)];
+      const pick = (choose && choose(ctx, all)) || pool[Math.floor(ctx.rng.next() * pool.length)];
       ctx.log(bot, `chooses "${pick.label}"`);
       await ctx.screen.tap("choice", { index: pick._i });
       await wait(ctx); continue;
@@ -87,7 +89,9 @@ async function resolve(ctx, bot, { pushChance = 0.3, limit = 40 } = {}) {
     const picks = await ctx.screen.all("attr-pick");
     if (picks.length) {
       const order = ATTR_ORDER[bot.style] || [];
-      const pick = picks.find((p) => p.attr === order[0]) || picks[Math.floor(ctx.rng.next() * picks.length)];
+      // "lowest": the weakest pool — a likelier failure, so pushes get played.
+      const pick = attr === "lowest" ? picks.slice().sort((x, y) => Number(x.pool) - Number(y.pool))[0]
+        : picks.find((p) => p.attr === order[0]) || picks[Math.floor(ctx.rng.next() * picks.length)];
       ctx.log(bot, `rolls ${pick.attr}`);
       await ctx.screen.tap("attr-pick", { where: { attr: pick.attr } });
       await wait(ctx, 60);

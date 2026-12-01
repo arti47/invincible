@@ -39,7 +39,11 @@ export function renderResourceHeader(mount) {
   renderResourceHeader.last = { health: c.state.health, resolve: c.state.resolve };
 
   mount.append(
-    el("div", { class: "hud" },
+    // Bot reading (play-bots, table modes): invisible; the active hero's numbers.
+    el("div", { class: "hud", "data-bot": "hero-hud", "data-bot-id": c.id, "data-bot-hero": c.identity.heroName || c.identity.realName || "",
+      "data-bot-health": c.state.health, "data-bot-healthmax": s.maxHealth, "data-bot-resolve": c.state.resolve, "data-bot-resolvemax": s.maxResolve,
+      "data-bot-karma": c.state.karma, "data-bot-crits": (c.state.crits || []).filter((x) => !x.healed).length,
+      ...Object.fromEntries(Object.entries(Derived.effectiveAttributes(c)).map(([k, v]) => [`data-bot-${k}`, v])) },
       el("a", { class: "hud-who", href: "#/sheet", "aria-label": `Open ${c.identity.heroName || "your hero"}` },
         emblem(c.identity.heroName || c.identity.realName, c.identity.role, { portrait: c.identity.portraitUrl }),
         el("span", { class: "hud-name", text: c.identity.heroName || c.identity.realName || "Hero" })),
