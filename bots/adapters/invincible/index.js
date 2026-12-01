@@ -18,11 +18,16 @@ const F = require("./flows");
 const R = require("./referee");
 
 const T = require("./table");
+const WT = require("./walkthrough");
+const { Driver: WTDriver } = require("./walkthrough-driver");
 
 // New modes go at the end (seeds derive from the index). Table modes: one device passed round a
 // table — a GM bot plus 1–4 heroes (owner, 2026-12-01: table play on one device; Firebase
 // phone-each play is not driven, FIREBASE_ENABLED is off).
-const MODES = ["solo", "table-1", "p2-gm", "p3-gm", "p4-gm"];
+// "walkthrough" (owner, 2026-12-01): one scripted solo campaign that uses every solo-reachable
+// function and rule at least once and records each step for the published walkthrough
+// (walkthrough.js). Not in the quick gate — it is long; `npm run walkthrough` runs it on its own.
+const MODES = ["solo", "table-1", "p2-gm", "p3-gm", "p4-gm", "walkthrough"];
 const HEROES = { "table-1": 1, "p2-gm": 2, "p3-gm": 3, "p4-gm": 4 };
 const isTable = (m) => m in HEROES;
 
@@ -33,11 +38,11 @@ module.exports = {
   viewport: { width: 390, height: 844 },
   blockRoutes: ["**/firebasejs/**", "**/gstatic.com/**"],
   modes: MODES,
-  quickModes: MODES,
+  quickModes: MODES.filter((m) => m !== "walkthrough"),
   quick: { sessions: 1, beats: 40 },
   full: { sessions: 3, beats: 60 },
   modeLabel: (m) => ({ solo: "Solo · Crisis Mode (story screen)", "table-1": "Table · one hero + GM, one device",
-    "p2-gm": "Table · 2 heroes + GM, one device", "p3-gm": "Table · 3 heroes + GM, one device", "p4-gm": "Table · 4 heroes + GM, one device" }[m] || m),
+    "p2-gm": "Table · 2 heroes + GM, one device", "p3-gm": "Table · 3 heroes + GM, one device", "p4-gm": "Table · 4 heroes + GM, one device", walkthrough: "Solo walkthrough · every solo rule once" }[m] || m),
   seats: (m) => (isTable(m)
     ? [{ role: "gm", seat: 0 }, ...Array.from({ length: HEROES[m] }, (_, i) => ({ role: "player", seat: i + 1 }))]
     : [{ role: "player", seat: 1 }]),
@@ -114,6 +119,7 @@ module.exports = {
   // Cold start: the title screen's one Play button rolls a legal hero and opens Issue #1.
   async setup(ctx) {
     if (isTable(ctx.mode)) return T.setup(ctx);
+    if (ctx.mode === "walkthrough") return;
     const p = ctx.bots[0];
     await ctx.act(p, "opens the app and presses Play", async (c) => {
       await c.screen.waitFor("play-first-issue", null, 4000);
@@ -127,6 +133,19 @@ module.exports = {
 
   async playSession(ctx, si) {
     if (isTable(ctx.mode)) return T.playSession(ctx, si);
+    if (ctx.mode === "walkthrough") {
+      // The whole scripted campaign once (it plays two issues itself); later sessions add nothing.
+      if (si > 0) return;
+      const p = ctx.bots[0];
+      await ctx.act(p, "plays the solo walkthrough", async (c) => {
+        const d = new WTDriver(c.page, { log: (t) => c.log(p, t) });
+        await c.page.addInitScript(require("./walkthrough-driver").PAGE_HELPERS);
+        await c.page.evaluate(require("./walkthrough-driver").PAGE_HELPERS);
+        await WT.play(d);
+        c.log(p, `walkthrough: ${d.steps.length} steps, ${d.covered.size} rules`);
+      });
+      return;
+    }
     const p = ctx.bots[0];
     const style = ctx.style(p) || {};
     // Back into the story from Home (the second session onwards comes in this way).

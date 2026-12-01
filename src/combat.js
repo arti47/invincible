@@ -14,6 +14,7 @@ import { NPC_PROFILES, CREATURES } from "../data-npcs.js";
 import { icon } from "./icons.js";
 import { ADVERSARIES } from "../data-monsters.js";
 import { BINARY_ENGINE } from "../data-solo.js";
+import { spendStress, askManualFaces } from "./power-automation.js";
 
 /* ---------------------------------------------------------------- state */
 
@@ -298,7 +299,10 @@ export function howToPlay() {
  * off the initiative list, let the defender declare a block or dodge (rolled from their own
  * attributes, not typed in), roll, then APPLY the damage. Nothing is copied by hand.
  */
-async function openAttack(attacker, combat, mount) {
+async function openAttack(attacker, combat, mount, { power = null } = {}) {
+  // An attack power (SNARE, BLAST, STUN …) is an attack like any other: a target on the board, a
+  // declared defence, a roll — and on a hit its damage and its printed condition land (§3.14).
+  const pdef = power ? R.findPower(power.name) : null;
   const targets = combat.combatants.filter((c) => c.id !== attacker.id && c.health > 0);
   if (!targets.length) {
     // A fresh scene holds only the hero: "nobody left" would be false, and leaves no way on.
@@ -308,7 +312,7 @@ async function openAttack(attacker, combat, mount) {
     return;
   }
 
-  const kind = await chooseModal(`${attacker.name} attacks — how?`, [
+  const kind = pdef ? pdef.attack : await chooseModal(`${attacker.name} attacks — how?`, [
     { label: "Slugfest", hint: "FIGHTING, same zone, full action. Blockable.", value: "slugfest", icon: "attack" },
     { label: "Shooting", hint: "AGILITY at range, full action. Dodgeable.", value: "shooting", icon: "target" },
     { label: "Charge", hint: "STRENGTH, full + quick. Cannot be blocked, can be dodged.", value: "charge", icon: "movement" },
@@ -316,7 +320,7 @@ async function openAttack(attacker, combat, mount) {
   ]);
   if (!kind) return;
 
-  const targetId = targets.length === 1 ? targets[0].id : await chooseModal("Attack whom?", targets.map((t) => ({
+  const targetId = targets.length === 1 ? targets[0].id : await chooseModal(pdef ? `${R.powerDisplayName(power)} — at whom?` : "Attack whom?", targets.map((t) => ({
     label: t.name + (t.minionCount > 0 ? ` (${t.health} left)` : ""),
     hint: `${t.altitude} · Health ${t.health}/${t.maxHealth}${t.armor ? ` · Armor ${t.armor}` : ""}${t.huge ? " · Huge" : ""}`,
     value: t.id, bot: { side: t.side, armor: t.armor || 0 } })));
@@ -325,6 +329,7 @@ async function openAttack(attacker, combat, mount) {
 
   const conf = Roller.ATTACK_KINDS[kind];
   if (kind === "grapple" && target.huge) { showToast("Huge creatures cannot be grappled.", { variant: "warn" }); return; }
+  if (pdef && target.huge && /useless against huge/i.test(pdef.summary || "")) { showToast(`${pdef.name} is useless against huge creatures.`, { variant: "warn" }); return; }
 
   // The defence is declared before any dice are rolled (§3.2).
   const defKind = conf.blockable ? "block" : conf.dodgeable ? "dodge" : null;
@@ -355,7 +360,7 @@ async function openAttack(attacker, combat, mount) {
   }
 
   const heroChar = attacker.refId ? Store.getCharacter(attacker.refId) : null;
-  const weapon = heroChar ? await pickWeapon(heroChar) : null;
+  const weapon = heroChar && !pdef ? await pickWeapon(heroChar) : null;
 
   // Two printed modifiers the engine has always supported and nothing ever asked for: shooting
   // inside a weapon's minimum range is −3 dice, and an unaware or restrained target cannot block
@@ -375,8 +380,14 @@ async function openAttack(attacker, combat, mount) {
   }
 
   const roll = heroChar
-    ? Roller.makeAttack(heroChar, kind, { weapon, huge: target.huge, targetName: target.name, ...situ })
+    ? Roller.makeAttack(heroChar, kind, { weapon, huge: target.huge, targetName: target.name, ...situ,
+      ...(pdef ? { power: pdef.name, powerLevel: power.level || 0, meta: { power: pdef.name } } : {}) })
     : npcAttack(attacker, kind, target, situ);
+  if (pdef) {
+    roll.label = `${R.powerDisplayName(power)} → ${target.name}`;
+    roll.meta.condition = pdef.condition || null;
+    if (/no (shooting )?stunts/i.test(pdef.summary || "")) roll.meta.noStunts = true;
+  }
 
   // The action is spent as soon as the dice hit the table, hit or miss.
   const upNext = spendAttackTurn(combat, attacker, kind);
@@ -393,7 +404,7 @@ async function openAttack(attacker, combat, mount) {
 
 /** Weapons the hero could be swinging; skipped entirely when they have none. */
 async function pickWeapon(hero) {
-  const weapons = (hero.inventory?.items || []).filter((i) => i.damage || i.bonus);
+  const weapons = R.weaponItems(hero.inventory?.items);
   if (!weapons.length) return null;
   const pick = await chooseModal("Weapon?", [{ label: "Unarmed / powers", value: "__none" },
     ...weapons.map((w) => ({ label: w.name, hint: `Bonus +${w.bonus || 0}, Damage ${w.damage || "—"}`, value: w.name }))]);
@@ -419,8 +430,9 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
   // It is a slugfest attack by the defender, so it deals THEIR Slugfest Damage. Surplus 6s beyond
   // the first buy stunts rather than more damage, which is what defence.note already explains.
   const counterDamage = () => target.slugfest || 1;
-  const stunts = Roller.stuntsFor(kind, { huge: target.huge });
-  const available = Math.max(0, effective - 1);
+  const stunts = roll.meta.noStunts ? [] : Roller.stuntsFor(kind, { huge: target.huge });
+  const available = stunts.length ? Math.max(0, effective - 1) : 0;
+  const cond = roll.meta.condition ? R.findCondition(roll.meta.condition) : null;
   const chosen = new Set();
 
   // Bot reading (play-bots): the attack and any declared defence, invisible.
@@ -440,8 +452,9 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
     const dmg = damageFor();
     body.append(el("p", { class: `outcome ${effective ? "good" : "bad"}`,
       text: effective
-        ? `Hit — ${dmg} damage${target.armor ? ` before ${target.name}'s Armor ${target.armor}` : ""}.`
-        : defence ? `Stopped — the ${defence.kind} cancelled it.` : "Miss." }));
+        ? (dmg ? `Hit — ${dmg} damage${target.armor ? ` before ${target.name}'s Armor ${target.armor}` : ""}${cond ? `, and ${cond.name.toLowerCase()}` : ""}.`
+          : `Hit — ${cond ? cond.name : "no damage"} on ${target.name}.`)
+        : roll.sixes && defence ? `Stopped — the ${defence.kind} cancelled it.` : "Miss." }));
     if (defence?.note) body.append(el("p", { class: "warn", text: defence.note }));
     // One burst, on the first draw only — re-drawing for a stunt toggle should not replay it.
     if (!burstShown) { burstShown = true; sfx(body, effective ? "POW!" : defence?.kind === "dodge" ? "WHOOSH!" : defence ? "BLOCK!" : "WHIFF!", effective ? "" : "zap"); }
@@ -482,13 +495,39 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
   // A hit that is never applied is the worst outcome available here: the roll is already in the
   // journal, so the record says the blow landed while the board says the target is untouched.
   // The way out therefore has to NAME what it does — "Done" reads like a confirm.
-  let applied = false;
+  let applied = false, pushed = false;
+  const applyLabel = () => [damageFor() ? `${damageFor()} damage` : null, cond ? cond.name : null].filter(Boolean).join(" + ") || "the hit";
   const actions = [{ label: effective ? "Don't apply it" : "Done", variant: "ghost" }];
   if (effective) {
-    actions.push({ label: `Apply ${damageFor()} damage`, variant: "primary", onClick: () => {
-      applyAttackDamage(target, damageFor(), combat, [...chosen]);
+    actions.push({ label: `Apply ${applyLabel()}`, variant: "primary", onClick: () => {
+      if (damageFor()) applyAttackDamage(target, damageFor(), combat, [...chosen]);
+      else for (const st of chosen) applyStunt(target, st);
+      if (cond) {
+        target.conditions = { ...target.conditions, [cond.key]: true };
+        Journal.record({ kind: "state", text: `${target.name} is ${cond.name.toLowerCase()} (${roll.meta.power || "attack"}).` });
+        showToast(`${target.name} is ${cond.name.toLowerCase()}.`, { variant: "good" });
+      }
+      save(combat);
       applied = true;
       return true;
+    } });
+  }
+  // The attacker may push (§3.1, §3.2) — only a hero's roll, and never the defender's. The declared
+  // defence stands and is re-resolved against the pushed dice, exactly as on the Hero tab.
+  const heroChar = attacker.refId ? Store.getCharacter(attacker.refId) : null;
+  const pushCheck = heroChar ? Roller.canPush(heroChar, roll) : { ok: false };
+  if (pushCheck.ok) {
+    actions.unshift({ label: "Push the roll", variant: "warn", keepOpen: true, onClick: async (close) => {
+      const manual = Settings.manualDice() ? await askManualFaces() : null;
+      const res = Roller.pushRoll(heroChar, roll, manual);
+      if (!res.ok) { showToast(res.reason, { variant: "warn" }); return; }
+      if (res.stress) spendStress(Store.getCharacter(attacker.refId), res.stress, "pushing the attack");
+      pushed = true;
+      close();
+      const again = defence
+        ? { ...defence, ...(defence.kind === "block" ? Roller.resolveBlock(roll, defence.roll) : Roller.resolveDodge(roll, defence.roll)) }
+        : null;
+      showAttack(attacker, target, kind, roll, again, combat, mount, upNext);
     } });
   }
   if (counter) {
@@ -500,7 +539,8 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
       return true;
     } });
   }
-  modal({ title: `${attacker.name} → ${target.name}`, body, actions, beat: true }).promise.then(() => {
+  modal({ title: `${attacker.name} → ${target.name}${roll.meta.power ? ` (${roll.meta.power})` : ""}`, body, actions, beat: true }).promise.then(() => {
+    if (pushed) return;   // the pushed roll opens its own result
     if (effective && !applied) {
       showToast(`No damage applied — ${target.name} is untouched. Use Damage on their card if that was a mistake.`,
         { variant: "warn", timeout: 7000 });
@@ -891,6 +931,8 @@ async function endFight(mount) {
 export const combatActions = {
   combat: () => getCombat(),
   attack: (id, mount) => { const c = getCombat(); const cb = c?.combatants.find((x) => x.id === id); return cb ? openAttack(cb, c, mount) : null; },
+  // An attack power used in a fight: resolved against a board target like any attack.
+  power: (id, mount, entry) => { const c = getCombat(); const cb = c?.combatants.find((x) => x.id === id); return cb ? openAttack(cb, c, mount, { power: entry }) : null; },
   nextRound: (mount) => { const c = getCombat(); return c ? advanceRound(c, mount) : null; },
   end: (mount) => endFight(mount),
   addOpponent: (mount) => openAddCombatant(mount),

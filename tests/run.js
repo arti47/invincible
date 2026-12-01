@@ -5263,6 +5263,136 @@ const run = async () => {
   ok("Start fresh clears the board to the alert, prints no null, and Undo restores it", left.freshCleared && JSON.stringify(left.freshChoices) === '["alert"]' && left.noNull && left.undone, JSON.stringify(left));
   ok("Take it on makes the crisis this hero's; the menu offers a fresh start", left.adopted && left.menuFresh, JSON.stringify(left));
 
+  section("Walkthrough findings (v98)");
+  const wt = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((x) => setTimeout(x, ms));
+    const Store = await import("/src/store.js");
+    const Wizard = await import("/src/wizard.js");
+    const C = await import("/src/combat.js");
+    const R = await import("/src/rules.js");
+    const S = await import("/src/solo.js");
+    const J = await import("/src/journal.js");
+    const { Settings } = await import("/src/settings.js");
+    const { NPC_PROFILES } = await import("/data-npcs.js");
+    const go = async (r) => { location.hash = "#/more"; await wait(60); location.hash = "#/" + r; await wait(350); };
+    const clearModals = () => { document.querySelectorAll(".modal-backdrop").forEach((m) => m.remove()); document.body.classList.remove("modal-open"); };
+    const pick = async (re) => { const b = Array.from(document.querySelectorAll(".modal-backdrop .modal .choice")).find((x) => re.test(x.textContent)); b?.click(); await wait(200); return !!b; };
+    const out = {};
+    const wasSolo = Settings.soloMode();
+    const before = Store.activeCharacterId();
+    const soloKey = "invincible:solo"; const soloBefore = localStorage.getItem(soloKey);
+    const jBefore = localStorage.getItem("invincible:journal");
+    const cBefore = localStorage.getItem("invincible:combat");
+    Settings.set("soloMode", false);
+    // (3) The weapon picker lists weapons only: a first aid kit (+1 to stabilise) is not one.
+    out.weapons = (R.weaponItems || (() => []))([{ name: "Taser", damage: 2, bonus: 1 }, { name: "First aid kit", bonus: 1 }, { name: "Smoke grenade" }, { name: "Computer" }]).map((w) => w.name);
+
+    // A hero with an attack power (SNARE) against an NPC on the board.
+    const hero = Store.createCharacter({ identity: { heroName: "WT Hero", rank: "Global Guardian" }, attributes: { fighting: 6, agility: 6, strength: 5, reason: 4, intuition: 5, presence: 5 },
+      powers: [{ name: "SNARE", level: 1, boosts: [], limits: ["Immobilize Only"] }] });
+    Store.setActiveCharacter(hero.id);
+    localStorage.removeItem("invincible:combat");
+    const cmb = C.startActionScene();
+    const foe = C.combatantFromProfile(NPC_PROFILES.find((p) => !p.minion && !p.huge));
+    C.joinCombat(cmb, foe);
+    let live = C.combatActions.combat();
+    const me = live.combatants.find((x) => x.refId === hero.id);
+    // Make the hero the one acting: lowest card.
+    me.card = 0; live.combatants.forEach((x) => { x.acted = false; }); Store.saveCombat(live);
+    await go("combat");
+    // (2) An attack power resolves against a target: no weapon question, a hit applies its condition.
+    const origRandom = Math.random; let calls = 0;
+    Math.random = () => (calls++ < 40 ? 0.99 : origRandom());   // every die a 6
+    (C.combatActions.power || (() => {}))(me.id, document.querySelector("#screen"), hero.powers[0]);
+    await wait(250);
+    out.askedWeapon = /Weapon\?/.test(document.querySelector(".modal-backdrop .modal")?.textContent || "");
+    await pick(/No defence/);
+    await pick(/Neither/);
+    await wait(300);
+    const beat = document.querySelector(".modal-backdrop .modal");
+    out.powerTitle = beat?.querySelector("h2,h3")?.textContent || "";
+    out.applyLabel = Array.from(beat?.querySelectorAll("button") || []).map((b) => b.textContent).find((t) => /^Apply/.test(t)) || "";
+    out.noStunts = !beat?.querySelector(".chiprow .chip.selectable");
+    Array.from(beat?.querySelectorAll("button") || []).find((b) => /^Apply/.test(b.textContent))?.click(); await wait(250);
+    Math.random = origRandom;
+    live = C.combatActions.combat();
+    const tgt = live.combatants.find((x) => x.id === foe.id);
+    out.immobilised = !!tgt?.conditions?.immobilised;
+    out.turnSpent = !!live.combatants.find((x) => x.id === me.id)?.acted;
+    clearModals();
+
+    // (1) A hero's board attack that misses offers a push; the push re-rolls and costs stress.
+    live.combatants.forEach((x) => { x.acted = false; if (x.refId === hero.id) x.card = 0; }); Store.saveCombat(live);
+    Store.updateCharacter((ch) => { ch.state.resolve = 5; }, { id: hero.id });
+    const meNow = C.combatActions.combat().combatants.find((x) => x.refId === hero.id);
+    calls = 0; Math.random = () => (calls++ < 12 ? 0.3 : origRandom());   // no 6s, no 1s at first
+    C.combatActions.attack(meNow.id, document.querySelector("#screen"));
+    await wait(200);
+    await pick(/^Slugfest/); await pick(/No defence/); await pick(/Neither/);
+    await wait(300);
+    const atk = document.querySelector(".modal-backdrop .modal");
+    out.pushOffered = Array.from(atk?.querySelectorAll("button") || []).some((b) => /Push the roll/.test(b.textContent));
+    out.atkText = (atk?.textContent || "none").slice(0, 300);
+    Math.random = origRandom;
+    clearModals();
+    // An NPC's attack offers none: only the hero's dice are the player's to push.
+    live = C.combatActions.combat(); live.combatants.forEach((x) => { x.acted = false; });
+    live.combatants.find((x) => x.id === foe.id).card = -1; Store.saveCombat(live);
+    C.combatActions.attack(foe.id, document.querySelector("#screen"));
+    await wait(200);
+    await pick(/^Slugfest/); await pick(/No defence/); await pick(/Neither/); await wait(300);
+    out.npcPushSeen = !!document.querySelector(".modal-backdrop .modal [data-bot=attack-roll]");
+    out.npcPush = Array.from(document.querySelectorAll(".modal-backdrop .modal button")).some((b) => /Push the roll/.test(b.textContent));
+    clearModals();
+    if (cBefore === null) localStorage.removeItem("invincible:combat"); else localStorage.setItem("invincible:combat", cBefore);
+
+    // (4) A move report never prints "null" (Element.append stringifies a null child).
+    Settings.set("soloMode", true);
+    localStorage.setItem(soloKey, JSON.stringify({ alert: "x", alertParts: { headline: "x" }, eventChecks: 1, timers: [{ id: "t1", name: "x", proximity: "remote" }], crises: [], objectives: [], allies: [], log: [] }));
+    await go("solo");
+    calls = 0; Math.random = () => (calls++ < 30 ? 0.5 : origRandom());     // event check 8: no event
+    S.soloActions.move(document.querySelector("#screen"), "scene");
+    await wait(300);
+    const m = document.querySelector(".modal-backdrop .modal");
+    Math.random = origRandom;
+    out.reportText = (m?.textContent || "").slice(0, 400);
+    clearModals();
+    // (5) Home's "Last time" quotes the latest closing line (the log is newest first).
+    localStorage.setItem(soloKey, JSON.stringify({ log: [{ id: "b", at: 2, text: "Session closed: the latest one." }, { id: "a", at: 1, text: "Session closed: an old one." }] }));
+    const card = S.soloStageCard();
+    out.lastTime = card.textContent;
+    // (7) Karma you cannot afford is refused before the dialog asks what you are buying.
+    const poor = Store.createCharacter({ identity: { heroName: "WT Poor" } });
+    Store.updateCharacter((ch) => { ch.state.karma = 1; ch.state.session.spendUnlocked = true; }, { id: poor.id });
+    Store.setActiveCharacter(poor.id);
+    const Sheet = await import("/src/sheet.js");
+    Sheet.openKarma(Store.activeCharacter()); await wait(200);
+    Array.from(document.querySelectorAll(".modal-backdrop .modal button")).find((b) => /^New talent/.test(b.textContent))?.click(); await wait(200);
+    out.karmaPrompt = !!Array.from(document.querySelectorAll(".modal-backdrop .modal")).find((m) => /What are you improving/.test(m.textContent));
+    out.karmaToast = Array.from(document.querySelectorAll(".toast")).map((t) => t.textContent).join(" | ");
+    clearModals(); document.querySelectorAll(".toast").forEach((t) => t.remove());
+    Store.deleteCharacter(poor.id);
+    // (6) The karma dialog links to Heroes & team for a hero with no team.
+    if (soloBefore === null) localStorage.removeItem(soloKey); else localStorage.setItem(soloKey, soloBefore);
+    if (jBefore === null) J.clearAll(); else localStorage.setItem("invincible:journal", jBefore);
+    Store.deleteCharacter(hero.id);
+    if (before) Store.setActiveCharacter(before);
+    Settings.set("soloMode", wasSolo);
+    location.hash = "#/home"; await wait(200);
+    const sheetSrc = await (await fetch("/src/sheet.js")).text();
+    out.teamLink = /Create one on ", el\("a", \{ href: "#\/heroes" \}/.test(sheetSrc) && !/Create one on the Home screen/.test(sheetSrc);
+    return out;
+  });
+  ok("the weapon picker lists weapons only (no first aid kit)", JSON.stringify(wt.weapons) === '["Taser","Smoke grenade"]', JSON.stringify(wt.weapons));
+  ok("an attack power in a fight skips the weapon question and names the power", !wt.askedWeapon && /SNARE/.test(wt.powerTitle), JSON.stringify([wt.askedWeapon, wt.powerTitle]));
+  ok("a SNARE hit applies Immobilised to the target and spends the turn", wt.immobilised && wt.turnSpent && /Immobilised/.test(wt.applyLabel), JSON.stringify(wt));
+  ok("SNARE (no shooting stunts) offers no stunts", wt.noStunts);
+  ok("a hero's missed board attack offers a push; an NPC's attack does not", wt.pushOffered && wt.npcPushSeen && !wt.npcPush, JSON.stringify([wt.pushOffered, wt.npcPushSeen, wt.npcPush, wt.atkText]));
+  ok("a move report never prints the word null", wt.reportText.length > 0 && !/null/.test(wt.reportText), wt.reportText);
+  ok("Home's 'Last time' quotes the latest session, not the oldest", /latest one/.test(wt.lastTime) && !/old one/.test(wt.lastTime), wt.lastTime.slice(0, 200));
+  ok("the karma dialog points to Heroes & team for a team", wt.teamLink);
+  ok("karma you cannot afford is refused before the dialog asks what you buy", !wt.karmaPrompt && /Not enough karma/.test(wt.karmaToast), JSON.stringify([wt.karmaPrompt, wt.karmaToast]));
+
   // The probe clicks every visible control on every route, which is minutes of work — too slow to
   // sit in front of every commit, and a suite people skip catches nothing. It is opt-in:
   //   npm run probe        (or PROBE=1 npm test)

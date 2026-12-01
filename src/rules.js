@@ -199,6 +199,13 @@ export function searchRules(query) {
     norm(r.title).includes(q) || norm(r.body).includes(q) || (r.tags || []).some((t) => norm(t).includes(q)));
 }
 
+/** Inventory items that are weapons: listed in the Ch.4 weapon table, or carrying printed Damage.
+ *  Gear with only a roll bonus (a first aid kit's +1 to stabilise) is not something to hit with. */
+export function weaponItems(items) {
+  const names = new Set(D.WEAPONS.map((w) => norm(w.name)));
+  return (items || []).filter((i) => names.has(norm(i.name)) || (i.damage || 0) > 0);
+}
+
 export function findCondition(key) { return D.CONDITIONS.find((c) => c.key === key) || null; }
 
 export function critEntry(rollValue, familyFriendly = false) {

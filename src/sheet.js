@@ -503,7 +503,7 @@ async function openAttackDialog(c) {
     { label: "Grapple (FIGHTING)", hint: "Blockable, no weapon", value: "grapple" },
   ]);
   if (!kind) return;
-  const weapons = (c.inventory.items || []).filter((i) => i.damage || i.bonus);
+  const weapons = R.weaponItems(c.inventory.items);
   let weapon = null;
   if (weapons.length) {
     const pick = await chooseModal("Weapon?", [{ label: "Unarmed / powers", value: null },
@@ -986,7 +986,7 @@ export function openKarma(c) {
       Store.getTeam()
         ? el("div", { class: "chiprow column" }, el("button", { class: "chip wide", onclick: () => buyBaseUpgrade(draw) },
           `Base upgrade — ${D.KARMA.costs.baseUpgrade} karma (${D.KARMA.costs.baseUpgradeNoPrereq} without a prerequisite)`))
-        : el("p", { class: "muted small", text: "No team yet. Create one on the Home screen to buy base upgrades." }),
+        : el("p", { class: "muted small" }, "No team yet. Create one on ", el("a", { href: "#/heroes" }, "Heroes & team"), " to buy base upgrades."),
       el("p", { class: "muted small", text: `Training discount applied: ${Math.round(Store.trainingDiscount() * 100)}%` }),
       el("h4", { class: "section", text: "Advancement log" }),
       el("ul", { class: "muted small" }, ...(ch.advancementLog || []).slice(-10).reverse().map((a) => el("li", { text: `${new Date(a.at).toLocaleDateString()} — ${a.label} (${a.cost} karma)` }))),
@@ -997,6 +997,9 @@ export function openKarma(c) {
     const trained = Store.trainingDiscount() > 0;
     const final = Store.discountedCost(cost, { personal: true, trained });
     return el("button", { class: "chip wide", onclick: async () => {
+      // Same gate as the spend itself, asked before the player names what they would buy.
+      const pre = Store.karmaSpend(structuredClone(Store.activeCharacter()), { kind, label, cost: final });
+      if (!pre.ok) { showToast(pre.reason, { variant: "warn" }); return; }
       const detail = await promptModal(`What are you improving? (${final} karma)`, { title: label });
       if (detail === null) return;
       let msg = null;
