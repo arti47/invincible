@@ -145,4 +145,53 @@ function vitals(h) {
   return out;
 }
 
-module.exports = { num, list, poolSize, diceFaces, success, stunts, push, pushLegal, damage, eventCheck, crisisTimer, objectiveTimer, vitals, CRISIS_LADDER, OBJECTIVE_LADDER };
+
+/* ---------------------------------------------------------------- table play (§3.2, §3.3, §3.11, §3.17) */
+
+// Opposed (block / dodge): each defender 6 cancels one attacker 6; the attack needs one left over;
+// a block with MORE 6s than the attack is a counterattack.
+function opposed(a) {
+  const out = [];
+  const atk = num(a.sixes), def = num(a.defsixes), eff = num(a.effective);
+  if ([atk, def, eff].some((x) => x === null)) return out;
+  const want = Math.max(0, atk - def);
+  if (eff !== want) out.push(bad(`${a.attacker} → ${a.target}: ${atk} six(es) against a ${a.defence} with ${def} → ${want} left by the rules; the app counts ${eff}`));
+  const counter = a.defence === "block" && def > atk;
+  if ((a.counter === "1") !== counter) out.push(bad(`${a.target} blocked with ${def} six(es) against ${atk}: ${counter ? "a counterattack is due" : "no counterattack"} by the rules; the app says otherwise`));
+  return out;
+}
+
+// Initiative: a card 1–10 each, no two the same; the combatant up is the unacted, unbroken one
+// (not losing the turn) with the lowest card.
+function initiative(cards) {
+  const out = [];
+  const nums = cards.map((c) => num(c.card)).filter((n) => n !== null);
+  if (nums.some((n) => !(n >= 1 && n <= 10))) out.push(bad(`An initiative card outside 1–10: ${nums.join(",")}`));
+  if (cards.length <= 10 && new Set(nums).size !== nums.length) out.push(bad(`Two combatants hold the same initiative card: ${cards.map((c) => `${c.name} #${c.card}`).join(", ")}`));
+  const ready = cards.filter((c) => !c.acted && num(c.health) > 0 && !c.losesturn && num(c.card) !== null).sort((a, b) => num(a.card) - num(b.card));
+  const up = cards.find((c) => c.up === "1");
+  const want = ready[0];
+  if ((up && up.id) !== (want && want.id)) out.push(bad(`${want ? `${want.name} (card #${want.card})` : "Nobody"} should act now; the board says ${up ? `${up.name} (card #${up.card})` : "nobody"}`));
+  return out;
+}
+
+// End of an action scene: Health + STRENGTH; end of a social scene: Resolve + PRESENCE; capped.
+function recovery({ what, attr, rating, before, max, after, who }) {
+  const r = num(rating), b = num(before), m = num(max), a = num(after);
+  if ([r, b, m, a].some((x) => x === null)) return [];
+  const want = Math.min(m, b + r);
+  return a !== want ? [bad(`${who}: ${what} ${b} + ${attr} ${r} (max ${m}) → ${want} by the rules; the app shows ${a}`)] : [];
+}
+
+// End of session: +1 per earn "yes" (overcoming the flaw is 2, in place of the flaw's 1), −1 per bad
+// "yes"; karma never below 0.
+function karmaNet(qs, before, after, who) {
+  const on = (k) => qs.some((q) => q.key === k && q.checked);
+  const overcome = on("flawOvercome");
+  const gained = qs.filter((q) => q.kind === "earn" && q.checked && !(overcome && q.key === "flaw")).length + (overcome ? 2 : 0);
+  const lost = qs.filter((q) => q.kind === "bad" && q.checked).length;
+  const want = Math.max(0, before + gained - lost);
+  return after !== want ? [bad(`${who}: karma ${before} + ${gained} − ${lost} → ${want} by the rules; the app shows ${after}`, qs.filter((q) => q.checked).map((q) => q.key).join(","))] : [];
+}
+
+module.exports = { opposed, initiative, recovery, karmaNet, num, list, poolSize, diceFaces, success, stunts, push, pushLegal, damage, eventCheck, crisisTimer, objectiveTimer, vitals, CRISIS_LADDER, OBJECTIVE_LADDER };

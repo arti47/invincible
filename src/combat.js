@@ -27,20 +27,30 @@ function save(c) { return Store.saveCombat(c); }
 /* ---------------------------------------------------------------- initiative */
 
 export function drawInitiative(combat) {
-  const cards = Array.from({ length: 10 }, (_, i) => i + 1);
-  // shuffle
-  for (let i = cards.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [cards[i], cards[j]] = [cards[j], cards[i]]; }
+  // One deck of ten cards, shuffled (§3.17). Every card drawn leaves the deck, so no two
+  // combatants ever hold the same number while there are ten or fewer of them.
+  const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  let deck = shuffle(Array.from({ length: 10 }, (_, i) => i + 1));
   const surprised = combat.combatants.filter((c) => c.surprised);
   const others = combat.combatants.filter((c) => !c.surprised);
-  // Surprised defenders take the worst cards, distributed randomly (first round only).
-  const worst = cards.slice(-surprised.length || cards.length).sort((a, b) => b - a).slice(0, surprised.length);
-  const pool = cards.filter((c) => !worst.includes(c));
-  others.forEach((c, i) => {
-    let card = pool[i % pool.length];
-    if (c.fastReflexes) card = Math.min(card, pool[(i + 1) % pool.length]);
+  // Surprised defenders take the WORST cards (the highest numbers), handed out randomly — first
+  // round only. (Previously this took random cards from the shuffled deck.)
+  const worst = shuffle(Array.from({ length: 10 }, (_, i) => 10 - i).slice(0, Math.min(10, surprised.length)));
+  deck = deck.filter((n) => !worst.includes(n));
+  const draw = () => (deck.length ? deck.pop() : 1 + Math.floor(Math.random() * 10));
+  // Heroes draw before NPCs; Fast Reflexes draws two, keeps one and shuffles the other back.
+  const order = [...others.filter((c) => c.side !== "adversary"), ...others.filter((c) => c.side === "adversary")];
+  for (const c of order) {
+    let card = draw();
+    if (c.fastReflexes && deck.length) {
+      const second = deck.pop();
+      deck.push(Math.max(card, second));
+      card = Math.min(card, second);
+      shuffle(deck);
+    }
     c.card = card;
-  });
-  surprised.forEach((c, i) => { c.card = worst[i]; c.surprised = false; });
+  }
+  surprised.forEach((c, i) => { c.card = worst[i] ?? draw(); c.surprised = false; });
   combat.combatants.forEach((c) => { c.acted = false; c.held = false; c.actions = { full: true, quick: true }; });
   combat.combatants.sort((a, b) => (a.card || 99) - (b.card || 99));
   return combat;
@@ -309,7 +319,7 @@ async function openAttack(attacker, combat, mount) {
   const targetId = targets.length === 1 ? targets[0].id : await chooseModal("Attack whom?", targets.map((t) => ({
     label: t.name + (t.minionCount > 0 ? ` (${t.health} left)` : ""),
     hint: `${t.altitude} · Health ${t.health}/${t.maxHealth}${t.armor ? ` · Armor ${t.armor}` : ""}${t.huge ? " · Huge" : ""}`,
-    value: t.id })));
+    value: t.id, bot: { side: t.side, armor: t.armor || 0 } })));
   const target = targets.find((t) => t.id === targetId);
   if (!target) return;
 
@@ -413,7 +423,11 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
   const available = Math.max(0, effective - 1);
   const chosen = new Set();
 
-  const body = el("div", {});
+  // Bot reading (play-bots): the attack and any declared defence, invisible.
+  const body = el("div", { "data-bot": "attack-roll", "data-bot-kind": kind, "data-bot-attacker": attacker.name, "data-bot-target": target.name,
+    "data-bot-dice": roll.dice.join(","), "data-bot-sixes": roll.sixes, "data-bot-defence": defence ? defence.kind : "",
+    "data-bot-defdice": defence ? defence.roll.dice.join(",") : "", "data-bot-defsixes": defence ? defence.roll.sixes : "",
+    "data-bot-effective": effective, "data-bot-counter": counter ? "1" : "" });
   const draw = () => {
     clear(body);
     body.append(el("div", { class: "dice-row" }, ...roll.dice.map((v, i) =>
@@ -518,6 +532,7 @@ export function syncHeroCombatants(combat) {
 }
 
 /** Damage lands on the board: minions drop one per point, heroes route through the crit engine. */
+let lastBotDamage = null;   // the last blow's numbers, read off the board by the play bots
 export function applyAttackDamage(target, amount, combat, stunts = []) {
   const after = Math.max(0, amount - (target.armor || 0));
   const before = target.health;
@@ -525,8 +540,10 @@ export function applyAttackDamage(target, amount, combat, stunts = []) {
   // `detail.bot` carries the numbers for the play bots' referee (shown nowhere).
   const say = (text, opts) => {
     showToast(text, opts);
-    Journal.record({ kind: "state", text, detail: { bot: { name: "damage", target: target.name, before, amount, armor: target.armor || 0,
-      healthafter: target.health, minion: target.minionCount > 0 ? 1 : 0, hero: target.refId ? 1 : 0 } } });
+    const bot = { name: "damage", target: target.name, before, amount, armor: target.armor || 0,
+      healthafter: target.health, minion: target.minionCount > 0 ? 1 : 0, hero: target.refId ? 1 : 0 };
+    lastBotDamage = { ...bot, seq: (lastBotDamage?.seq || 0) + 1 };
+    Journal.record({ kind: "state", text, detail: { bot } });
   };
   if (target.minionCount > 0) {
     target.health = Math.max(0, target.health - after);
@@ -563,14 +580,14 @@ export function renderCombat(mount) {
     mount.append(el("div", { class: "empty" },
       el("h2", { text: "No action scene running" }),
       el("p", { text: "Start a scene to draw initiative, track combatants and apply damage." }),
-      el("button", { class: "btn primary", onclick: () => { startActionScene(); renderCombat(mount); } }, "Start action scene"),
+      el("button", { class: "btn primary", "data-bot": "board", "data-bot-do": "start", onclick: () => { startActionScene(); renderCombat(mount); } }, "Start action scene"),
       // In Crisis Mode a fight is one beat of the solo loop; the way back must be on this screen.
       Settings.soloMode() ? el("a", { class: "btn ghost", href: "#/story" }, "Back to the story") : null,
       // Between scenes, not next steps: these close stages you have already played.
       el("p", { class: "stage-label", text: "Between scenes" }),
       el("div", { class: "row-actions" },
-        el("button", { class: "btn ghost", onclick: () => openLifecycle("social") }, "End social scene"),
-        el("button", { class: "btn ghost", onclick: () => openLifecycle("session") }, "End session"))));
+        el("button", { class: "btn ghost", "data-bot": "lifecycle", "data-bot-kind": "social", onclick: () => openLifecycle("social") }, "End social scene"),
+        el("button", { class: "btn ghost", "data-bot": "lifecycle", "data-bot-kind": "session", onclick: () => openLifecycle("session") }, "End session"))));
     renderTasks(mount);
     return;
   }
@@ -583,16 +600,17 @@ export function renderCombat(mount) {
 
   const up = currentTurn(combat);
   const roundDone = !up;
-  mount.append(el("div", { class: "combat-head" },
+  const dmgReading = lastBotDamage ? Object.fromEntries(Object.entries(lastBotDamage).filter(([k]) => k !== "name").map(([k, v]) => [`data-bot-${k}`, v])) : {};
+  mount.append(el("div", { class: "combat-head", ...(lastBotDamage ? { "data-bot": "board-damage", ...dmgReading } : {}) },
     el("h2", { text: `Round ${combat.round}` }),
     el("p", { class: "stage-label", text: roundDone ? "Everyone has acted — draw the next round" : `${up.name} acts now (card #${up.card || "—"})` }),
     // Round order: set the board, take actions (wrecking is one), then advance, then finish.
     el("div", { class: "row-actions" },
-      el("button", { class: "btn ghost", onclick: () => openAddCombatant(mount) }, "Add combatant"),
+      el("button", { class: "btn ghost", "data-bot": "board", "data-bot-do": "add", onclick: () => openAddCombatant(mount) }, "Add combatant"),
       el("button", { class: "btn ghost", onclick: () => openWreck(combat, mount) }, "Wreck a zone"),
-      el("button", { class: roundDone ? "btn primary" : "btn", onclick: () => advanceRound(combat, mount) }, "Next round"),
+      el("button", { class: roundDone ? "btn primary" : "btn", "data-bot": "board", "data-bot-do": "next-round", onclick: () => advanceRound(combat, mount) }, "Next round"),
       // One confirmation, not two: the bundle dialog already lists what ending does and is undoable.
-      el("button", { class: "btn danger", onclick: () => endFight(mount) }, "End scene"))));
+      el("button", { class: "btn danger", "data-bot": "board", "data-bot-do": "end", onclick: () => endFight(mount) }, "End scene"))));
 
   // The initiative order at a glance: one playing card per combatant, the one acting lifted out.
   // Laid out as a fanned hand: each card tilts by its place in the order.
@@ -610,7 +628,7 @@ export function renderCombat(mount) {
     mount.append(el("div", { class: "card next-step", id: "no-opponent" },
       el("h3", { text: "Nobody to fight yet" }),
       el("p", { text: "Add who the heroes are up against — a profile from the book, a group of minions, or one you name yourself." }),
-      el("button", { class: "btn primary", onclick: () => openAddCombatant(mount) }, "Add an opponent")));
+      el("button", { class: "btn primary", "data-bot": "board", "data-bot-do": "add-opponent", onclick: () => openAddCombatant(mount) }, "Add an opponent")));
   }
 
   const list = el("div", { class: "combatants" });
@@ -682,7 +700,12 @@ function minionTokens(cb) {
 function combatantCard(cb, combat, mount, isUp = false) {
   const isMinion = cb.minionCount > 0;
   const blocked = attackBlockedReason(combat, cb);
-  return el("div", { class: `combatant ${cb.side} ${cb.acted ? "acted" : ""} ${cb.health <= 0 ? "down" : ""} ${isUp ? "current" : ""}` },
+  // Bot reading (play-bots, table modes): the card's numbers, invisible.
+  return el("div", { class: `combatant ${cb.side} ${cb.acted ? "acted" : ""} ${cb.health <= 0 ? "down" : ""} ${isUp ? "current" : ""}`,
+    "data-bot": "combatant", "data-bot-id": cb.id, "data-bot-name": cb.name, "data-bot-side": cb.side, "data-bot-ref": cb.refId || "",
+    "data-bot-health": cb.health, "data-bot-max": cb.maxHealth, "data-bot-armor": cb.armor || 0, "data-bot-card": cb.card || "",
+    "data-bot-acted": cb.acted ? "1" : "", "data-bot-up": isUp ? "1" : "", "data-bot-minion": isMinion ? "1" : "", "data-bot-round": combat.round,
+    "data-bot-blocked": blocked ? "1" : "", "data-bot-losesturn": conditionFlags(cb.conditions).losesTurn ? "1" : "" },
     el("div", { class: "cbt-head" },
       el("span", { class: `cbt-side side-${cb.side}`, "aria-hidden": "true" }, icon(SIDE_ICONS[cb.side] || "npcs", { size: 18 })),
       el("span", { class: "cbt-card", text: cb.card ? `#${cb.card}` : "—" }),
@@ -708,7 +731,7 @@ function combatantCard(cb, combat, mount, isUp = false) {
     // A turn in order: pass your place, move, resolve what hits you, then mark the turn spent.
     el("div", { class: "cbt-actions" },
       el("button", {
-        class: "btn tiny primary", disabled: !!blocked, title: blocked || `${cb.name} attacks`,
+        class: "btn tiny primary", disabled: !!blocked, title: blocked || `${cb.name} attacks`, "data-bot": "combatant-attack", "data-bot-id": cb.id,
         onclick: () => openAttack(cb, combat, mount),
       }, "Attack"),
       el("button", {
@@ -727,7 +750,7 @@ function combatantCard(cb, combat, mount, isUp = false) {
       }, cb.altActive ? "Base form" : "Change form") : null,
       // Damage arrives out of turn, so this one stays live whatever the initiative says.
       el("button", { class: "btn tiny ghost", onclick: () => damageCombatant(cb, combat, mount) }, "Damage"),
-      el("button", { class: "btn tiny", onclick: () => { cb.acted = !cb.acted; save(combat); renderCombat(mount); } }, cb.acted ? "Un-act" : "Acted"),
+      el("button", { class: "btn tiny", "data-bot": "combatant-acted", "data-bot-id": cb.id, onclick: () => { cb.acted = !cb.acted; save(combat); renderCombat(mount); } }, cb.acted ? "Un-act" : "Acted"),
       el("button", { class: "btn tiny ghost", onclick: () => {
         const before = JSON.parse(JSON.stringify(combat));
         combat.combatants = combat.combatants.filter((x) => x.id !== cb.id); save(combat); renderCombat(mount);
@@ -785,8 +808,8 @@ async function openAddCombatant(mount) {
     ...(Store.activeCharacter() && !combat.combatants.some((c) => c.refId === Store.activeCharacter().id)
       ? [{ label: "Your hero", value: "hero" }] : []),
     { label: "Name one myself", hint: "An opponent the book does not list — ordinary stats you can adjust", value: "own" },
-    ...NPC_PROFILES.map((p) => ({ label: p.name + (p.minion ? " (minions)" : ""), hint: p.desc, value: `npc:${p.name}` })),
-    ...ADVERSARIES.map((a) => ({ label: a.name, hint: a.descriptor, value: `adv:${a.name}` })),
+    ...NPC_PROFILES.map((p) => ({ label: p.name + (p.minion ? " (minions)" : ""), hint: p.desc, value: `npc:${p.name}`, bot: { armor: guessArmor(p), minion: p.minion ? 1 : 0 } })),
+    ...ADVERSARIES.map((a) => ({ label: a.name, hint: a.descriptor, value: `adv:${a.name}`, bot: { armor: guessArmor(a) } })),
     ...CREATURES.map((c) => ({ label: c.name, hint: "Creature", value: `crt:${c.name}` })),
   ];
   const pick = await chooseModal("Add a combatant", options);
@@ -1175,17 +1198,17 @@ async function openSessionEnd(c) {
   for (const q of solo ? [] : D.KARMA.earnQuestions) {
     // Pre-tick anything the scene bundles already answered during play (§3.12).
     answers[q.key] = !!c.state.session.karmaAnswers?.[q.key];
-    const cb = el("input", { type: "checkbox", checked: answers[q.key], onchange: (e) => { answers[q.key] = e.target.checked; update(); } });
+    const cb = el("input", { type: "checkbox", checked: answers[q.key], "data-bot": "karma-q", "data-bot-kind": "earn", "data-bot-key": q.key, onchange: (e) => { answers[q.key] = e.target.checked; update(); } });
     body.append(el("label", { class: "check" }, cb, ` ${q.text}`));
     if (q.key === "flaw") {
-      const oc = el("input", { type: "checkbox", onchange: (e) => { answers.flawOvercome = e.target.checked; if (e.target.checked) { answers.flaw = true; } update(); } });
+      const oc = el("input", { type: "checkbox", "data-bot": "karma-q", "data-bot-kind": "overcome", "data-bot-key": "flawOvercome", onchange: (e) => { answers.flawOvercome = e.target.checked; if (e.target.checked) { answers.flaw = true; } update(); } });
       body.append(el("label", { class: "check indent" }, oc, " I overcame my flaw instead (2 karma, and the flaw is removed)"));
     }
   }
   if (!solo) body.append(el("h4", { class: "section", text: "Bad karma" }));
   for (const q of solo ? [] : D.KARMA.badQuestions) {
     const pre = q.key === "wrecked" && ((c.state.session.wreckedZones || []).length > 0 || (c.state.scene.wreckedZones || []).length > 0);
-    const cb = el("input", { type: "checkbox", checked: pre, onchange: (e) => { bad[q.key] = e.target.checked; update(); } });
+    const cb = el("input", { type: "checkbox", checked: pre, "data-bot": "karma-q", "data-bot-kind": "bad", "data-bot-key": q.key, onchange: (e) => { bad[q.key] = e.target.checked; update(); } });
     if (pre) bad[q.key] = true;
     body.append(el("label", { class: "check" }, cb, ` ${q.text}`));
   }
@@ -1266,18 +1289,18 @@ export function lifecycleButtons() {
   return el("div", { class: "lifecycle" },
     el("p", { class: "stage-label", text: "1 · Open the session" }),
     el("div", { class: "row-actions" },
-      el("button", { class: running ? "btn ghost" : "btn primary", onclick: () => openLifecycle("start") }, "Start session")),
+      el("button", { class: running ? "btn ghost" : "btn primary", "data-bot": "lifecycle", "data-bot-kind": "start", onclick: () => openLifecycle("start") }, "Start session")),
     el("p", { class: "stage-label", text: "2 · Alternate scenes — briefing, action, social" }),
     el("div", { class: "row-actions" },
       inScene
-        ? el("a", { class: "btn", href: "#/combat" }, "Go to the action scene")
-        : el("button", { class: "btn", onclick: () => { startActionScene(); location.hash = "#/combat"; } }, "Start action scene"),
-      el("button", { class: "btn ghost", onclick: () => openLifecycle("action") }, "End action scene"),
-      el("button", { class: "btn ghost", onclick: () => openLifecycle("social") }, "End social scene")),
+        ? el("a", { class: "btn", href: "#/combat", "data-bot": "lifecycle", "data-bot-kind": "goto-action" }, "Go to the action scene")
+        : el("button", { class: "btn", "data-bot": "lifecycle", "data-bot-kind": "start-action", onclick: () => { startActionScene(); location.hash = "#/combat"; } }, "Start action scene"),
+      el("button", { class: "btn ghost", "data-bot": "lifecycle", "data-bot-kind": "action", onclick: () => openLifecycle("action") }, "End action scene"),
+      el("button", { class: "btn ghost", "data-bot": "lifecycle", "data-bot-kind": "social", onclick: () => openLifecycle("social") }, "End social scene")),
     el("p", { class: "stage-label", text: "3 · Close out" }),
     el("div", { class: "row-actions" },
-      el("button", { class: "btn ghost", onclick: () => openLifecycle("session") }, "End session"),
-      el("button", { class: "btn ghost", onclick: () => openLifecycle("adventure") }, "End adventure"),
+      el("button", { class: "btn ghost", "data-bot": "lifecycle", "data-bot-kind": "session", onclick: () => openLifecycle("session") }, "End session"),
+      el("button", { class: "btn ghost", "data-bot": "lifecycle", "data-bot-kind": "adventure", onclick: () => openLifecycle("adventure") }, "End adventure"),
       Store.canUndo() ? el("button", { class: "btn warn", onclick: () => { Store.undo(); showToast("Last lifecycle change undone."); } }, `Undo ${Store.undoLabel()}`) : null));
 }
 

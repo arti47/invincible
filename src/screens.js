@@ -123,7 +123,7 @@ export function renderHeroes(mount) {
     for (const ch of chars) {
       const s = Derived.summary(ch);
       list.append(el("div", { class: `char-row ${ch.id === c?.id ? "active" : ""}` },
-        el("button", { class: "char-pick", onclick: () => { Store.setActiveCharacter(ch.id); location.hash = "#/sheet"; } },
+        el("button", { class: "char-pick", "data-bot": "hero-pick", "data-bot-id": ch.id, "data-bot-name": ch.identity.heroName || ch.identity.realName || "", onclick: () => { Store.setActiveCharacter(ch.id); location.hash = "#/sheet"; } },
           emblem(ch.identity.heroName || ch.identity.realName, ch.identity.role, { portrait: ch.identity.portraitUrl }),
           el("span", { class: "char-text" },
             el("strong", { text: ch.identity.heroName || ch.identity.realName || "Unnamed" }),
@@ -763,7 +763,7 @@ export function renderSettings(mount) {
 
   const features = group("Features");
   for (const t of TOGGLES) {
-    const input = el("input", { type: "checkbox", role: "switch", checked: Settings.enabled(t.key), onchange: (e) => {
+    const input = el("input", { type: "checkbox", role: "switch", checked: Settings.enabled(t.key), "data-bot": "setting", "data-bot-key": t.key, "data-bot-on": Settings.enabled(t.key) ? "1" : "", onchange: (e) => {
       Settings.set(t.key, e.target.checked);
       // A toggle that adds a screen offers the way to it.
       const opens = { soloMode: ["#/solo", "Open the Solo screen"], gmScreen: ["#/gm", "Open the GM screen"] }[t.key];

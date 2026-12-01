@@ -95,9 +95,9 @@ function threatGenerator() {
     el("h3", { text: "Random threats" }),
     helpPanel(["The book's threat generators, chained the way the rules chain them.", "Criminal activity rolls a crime, a complication and a reward. City incident rolls a catalyst, incident, location and complication. Global danger rolls a category then that category's own table.", "Rolling here never changes character state."]),
     el("div", { class: "row-actions" },
-      el("button", { class: "btn", onclick: () => { clear(out); out.append(...criminalActivity()); } }, "Criminal activity"),
-      el("button", { class: "btn", onclick: () => { clear(out); out.append(...cityIncident()); } }, "City incident"),
-      el("button", { class: "btn", onclick: () => { clear(out); out.append(...globalDanger()); } }, "Global danger"),
+      el("button", { class: "btn", "data-bot": "gm-threat", "data-bot-kind": "criminalActivity", onclick: () => { clear(out); out.append(...criminalActivity()); } }, "Criminal activity"),
+      el("button", { class: "btn", "data-bot": "gm-threat", "data-bot-kind": "cityIncident", onclick: () => { clear(out); out.append(...cityIncident()); } }, "City incident"),
+      el("button", { class: "btn", "data-bot": "gm-threat", "data-bot-kind": "globalDanger", onclick: () => { clear(out); out.append(...globalDanger()); } }, "Global danger"),
       el("button", { class: "btn ghost", onclick: () => { clear(out); const r = R.rollNamedTable(D.GM_TABLES.threatRewards); out.append(el("p", {}, el("strong", { text: `Reward (${r.value}): ` }), r.entry.text)); } }, "Threat reward"),
       el("button", { class: "btn ghost", onclick: () => { clear(out); const r = R.rollNamedTable(D.GM_TABLES.socialHooks); out.append(el("p", {}, el("strong", { text: `Social hook (${r.value}): ` }), r.entry.text)); } }, "Social hook")),
     out);
@@ -157,7 +157,7 @@ function tablesPanel() {
   for (const t of tables) {
     const g = groupOf(t.key);
     if (!rows.has(g)) rows.set(g, el("div", { class: "chiprow" }));
-    rows.get(g).append(el("button", { class: "chip", onclick: () => {
+    rows.get(g).append(el("button", { class: "chip", "data-bot": "gm-table", "data-bot-key": t.key, onclick: () => {
       const res = R.rollNamedTable(t);
       modal({ title: `${t.name} — ${res.value}`,
         body: el("div", {}, el("p", { class: "lede", text: res.entry.text }), t.gap ? el("p", { class: "muted small", text: t.gap }) : null),

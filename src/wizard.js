@@ -56,7 +56,7 @@ function render() {
         el("span", { class: "budget", text: `${budget.remaining} attribute point${budget.remaining === 1 ? "" : "s"} left · ${budget.powerSlots}/${budget.rank.powers} power slots` }),
         step < STEPS.length - 1
           ? el("button", { class: "btn primary", onclick: () => { step = Math.min(STEPS.length - 1, step + 1); render(); } }, "Next")
-          : el("button", { class: "btn primary", onclick: finish }, "Create hero"))));
+          : el("button", { class: "btn primary", "data-bot": "wizard-create", onclick: finish }, "Create hero"))));
 }
 
 function renderStep(budget) {
@@ -179,7 +179,7 @@ function stepRank() {
     el("h4", { text: "Never played this before?" }),
     el("p", { class: "muted small", text: "There are nine steps and a lot of lists. You do not have to read any of them — the app can roll a complete, legal hero from the book's own tables and let you change whatever you like afterwards." }),
     el("div", { class: "row-actions" },
-      el("button", { class: "btn primary", onclick: () => quickBuild() }, "Build one for me"))));
+      el("button", { class: "btn primary", "data-bot": "wizard-quick", onclick: () => quickBuild() }, "Build one for me"))));
   wrap.append(el("p", { class: "lede", text: "Your rank sets your attribute points, your maximum score, how many powers you start with and your Reputation. Global Guardian is the default, and the right choice if you are unsure." }));
 
   // Crisis Mode build allowance (Ch.9): a solo hero starts with 2 extra attribute points and an

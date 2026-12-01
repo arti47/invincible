@@ -166,7 +166,7 @@ function renderMore(mount) {
 /* The floating Roll button: "which one do I roll?", from anywhere a hero exists. */
 let fab = null;
 function ensureFab() {
-  if (!fab) fab = el("button", { class: "fab", type: "button", "aria-label": "Roll — which attribute do I roll?", title: "Roll",
+  if (!fab) fab = el("button", { class: "fab", type: "button", "data-bot": "roll-fab", "aria-label": "Roll — which attribute do I roll?", title: "Roll",
     onclick: () => Sheet.openAttributeGuide() }, icon("die", { size: 32 }));
   return fab;
 }
