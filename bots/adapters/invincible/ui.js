@@ -25,6 +25,8 @@ const ui = {
   // Looked at in every picture (2026-12-14): the text is all there.
   accept: [
     { kind: "cut", screen: "more", why: "A More tile clips its halftone corner (overflow hidden), not its words: every tile's title and description show in full at every size." },
+    { kind: "overlap", screen: "roll-guide", why: "The attribute list scrolls inside the sheet's body, which ends where the Close bar starts: a row below that edge is clipped by its scroller, not covered by the button (Close receives the tap)." },
+    { kind: "cut", screen: "home", why: "\"Issue #1 — in play\" is the cover's screen-reader-only heading (.sr-only): clipped to nothing on purpose, read aloud, never shown." },
     { kind: "short", why: "Longer-text notes: the tab-bar and resource-bar labels end in … by design when a translation is longer." },
   ],
 
