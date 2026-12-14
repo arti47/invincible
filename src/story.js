@@ -489,4 +489,13 @@ export function renderStory(mount, { keepScroll = false } = {}) {
   renderSolo(boardMount);
   document.body.dataset.crisis = st.alert ? cn.phase.key : "";
   window.scrollTo(0, 0);
+  keepFocus(mount);
+}
+
+/* Keyboard: a choice redraws the scene and removes the control that had focus, and the next Tab
+   started from that stale spot (39–64 presses back to the cards on a desktop). Put focus on the
+   screen instead, so Menu, the balloon and the cards are the next three stops. */
+function keepFocus(mount) {
+  const a = document.activeElement;
+  if (!a || a === document.body || !a.isConnected) mount.focus({ preventScroll: true });
 }

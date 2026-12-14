@@ -480,9 +480,14 @@ function logEvent(state, text) {
   // session, so after "Stop for tonight" every later beat landed unfiled and the story stage never
   // moved off its cover. The closing line itself is written before the session ends, so it never
   // reopens one.
-  if (!Journal.openSession() && !/^Session closed/.test(text)) {
-    const headline = state.alertParts?.headline || state.alert || "";
-    Journal.startSession(headline ? `${headline} (continued)` : "", Store.activeCharacter()?.id || null);
+  // Any move after a close reopens the sitting — even when a journal session is already open (a
+  // line written in the story's balloon opens one first); otherwise the board stayed "closed" while
+  // play went on, and the story menu stopped offering "Stop for tonight".
+  if (!/^Session closed/.test(text)) {
+    if (!Journal.openSession()) {
+      const headline = state.alertParts?.headline || state.alert || "";
+      Journal.startSession(headline ? `${headline} (continued)` : "", Store.activeCharacter()?.id || null);
+    }
     state.closed = false;
   }
   state.log.unshift({ id: uid("log"), at: Date.now(), text, note: "" });
@@ -866,9 +871,13 @@ export function renderSolo(mount) {
   mount.append(nextStepCard(state, mount));
   const recovery = recoveryCard(state, mount);
   if (recovery) mount.append(recovery);
+  // The Oracles button sits in the divider, in the page's flow: as a floating button it covered
+  // whatever was at the foot of the screen — on a phone, the step card's own button.
   mount.append(el("div", { class: "zone-divider span", role: "separator" },
     el("h2", { text: "The board and tools" }),
-    el("p", { class: "muted small", text: "Use these when the step above sends you here, or when the story calls for one. The Oracles button answers questions and describes places." })));
+    el("p", { class: "muted small", text: "Use these when the step above sends you here, or when the story calls for one. The Oracles button answers questions and describes places." }),
+    el("button", { class: "oracle-fab", type: "button", "aria-haspopup": "dialog", "aria-controls": "solo-oracles",
+      onclick: () => setOracleOpen(!oracleOpen) }, icon("oracle", { size: 20 }), "Oracles")));
   if (state.alert) mount.append(whatHappenedCard(state, mount));
 
   mount.append(el("section", { class: "card solo-header" },
@@ -913,8 +922,6 @@ export function renderSolo(mount) {
   mount.append(allTimersCard(state, mount));
   mount.append(oraclesCard(state, mount));
   mount.append(el("div", { class: "drawer-scrim", id: "oracle-scrim", hidden: !oracleOpen, onclick: () => setOracleOpen(false) }));
-  mount.append(el("button", { class: "oracle-fab", type: "button", "aria-haspopup": "dialog", "aria-controls": "solo-oracles",
-    onclick: () => setOracleOpen(!oracleOpen) }, icon("oracle", { size: 20 }), "Oracles"));
   mount.append(referenceCard(state, mount));
   mount.append(logCard(state, mount));
   dressHeads(mount);

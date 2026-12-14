@@ -6,3 +6,5 @@ tests/.play-state.json
 # play-bots
 bots/reports/
 bots/.drive/
+# play-bots
+bots/.ux-drive/

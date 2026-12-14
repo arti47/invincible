@@ -18,6 +18,9 @@ const F = require("./flows");
 const R = require("./referee");
 
 const T = require("./table");
+const RB = require("./rulebook");
+const UI = require("./ui");
+const UX = require("./ux");
 const WT = require("./walkthrough");
 const { Driver: WTDriver } = require("./walkthrough-driver");
 
@@ -64,13 +67,16 @@ module.exports = {
     { id: "stunts", rule: "Each 6 beyond the first buys a stunt", cite: "Ch.4 · §3.1", status: "checked" },
     { id: "push", rule: "Push re-rolls dice showing neither 6 nor 1; all dice count; each 1 showing costs 1 stress", cite: "Ch.4 · §3.1", status: "checked" },
     { id: "push-legal", rule: "No push at 0 Resolve, on a passive roll, or as the defender", cite: "Ch.4 · §3.1", status: "checked" },
-    { id: "double-push", rule: "Compelling/Coordinated/… allow a second push on their attribute", cite: "Ch.3 · §3.1", status: "gap", why: "Needs the hero's talents on screen; the quick build rarely has one" },
+    { id: "double-push", rule: "A roll is pushed once; Compelling/Coordinated/Cunning/Formidable/Insightful/Mighty allow a second push on their attribute", cite: "Ch.4 · Ch.3 · §3.1", status: "checked" },
     { id: "help", rule: "Up to 3 helpers, +1 die each (Supportive +2)", cite: "Ch.4 · §3.1", status: "gap", why: "Solo play rarely has a helper; not driven yet" },
     { id: "opposed", rule: "Opposed: each defender 6 cancels an attacker 6; ties fail; a block with more 6s counterattacks", cite: "Ch.4 · §3.2", status: "checked" },
     // Ch.4 harm (§3.5, §3.10, §3.11)
     { id: "damage-armor", rule: "Armor subtracts from each damage instance; Health stops at 0", cite: "Ch.4 · §3.10", status: "checked" },
     { id: "vitals-bounds", rule: "Health and Resolve stay between 0 and their maxima", cite: "Ch.2 · §3.5", status: "checked" },
-    { id: "derived-maxima", rule: "Health = ceil((FTG+AGL+STR)/2) (+2 per Durable); Resolve likewise from the mental three", cite: "Ch.2 · §3.5", status: "gap", why: "Talents are not tagged; the app's own suite checks the derivation" },
+    { id: "derived-maxima", rule: "Health = ceil((FTG+AGL+STR)/2) (+2 per Durable); Resolve likewise from the mental three", cite: "Ch.2 · §3.5", status: "checked" },
+    { id: "attr-range", rule: "Attributes run 1 to the rank's starting maximum (Teen 6 · Street 8 · Global 10 · Cosmic 12)", cite: "Ch.2 · §3.4", status: "checked" },
+    { id: "creation-budget", rule: "Attribute points are spent exactly: rank points (20/26/32/38), +2 solo, ±2 per power slot traded, +1 per drawback, −1 per extra talent or power source", cite: "Ch.2 · Ch.9 · §3.4, §3.20", status: "checked" },
+    { id: "creation-limits", rule: "At creation: at least 1 power, at most 2 drawbacks, no Monstrous power, Massive only at Cosmic Champion", cite: "Ch.2 · Ch.3 · §3.7", status: "checked" },
     { id: "slugfest-damage", rule: "Slugfest damage = ceil(STR/2); STRIKE / EMANATION / SIZE ALTERATION never combine", cite: "Ch.2 · §3.5", status: "gap", why: "Attack damage source not tagged yet" },
     { id: "crit-roll", rule: "Broken: D6 + excess damage on the crit table; +1 per existing crit", cite: "Ch.4 · §3.9–3.10", status: "gap", why: "Crit roll readings not tagged yet" },
     { id: "rally", rule: "Rally (crit ≤ 8): PRESENCE roll, 1 Health per 6", cite: "Ch.4 · §3.10", status: "gap", why: "Not driven by the bots yet" },
@@ -113,7 +119,7 @@ module.exports = {
     { id: "armor-ignored", rule: "damage-armor", file: "src/combat.js", find: "const after = Math.max(0, amount - (target.armor || 0));", replace: "const after = Math.max(0, amount);" },
   ],
 
-  screenMap: { "dialog-close": { css: "[data-bot=dialog-close]" } },
+  screenMap: { "dialog-close": { css: "[data-bot=dialog-close]" }, "rank-card": { css: ".rank-card" }, "sheet-tab": { css: "#screen [role=tab]" } },
   styleHints: { fighter: {}, caster: {}, cautious: {}, chaos: {} },
 
   // Cold start: the title screen's one Play button rolls a legal hero and opens Issue #1.
@@ -202,16 +208,32 @@ module.exports = {
     }
     // End the sitting: Head home if offered, else stop for tonight.
     await ctx.act(p, "ends the session", async (c) => {
-      await F.resolve(c, p);
-      if (await c.screen.has("story-choice", { key: "end-fight" })) {
-        await c.screen.tap("story-choice", { where: { key: "end-fight" } });
-        await F.wait(c, 300);
+      // Play on until the story offers an ending: a fight is ended, a social scene owed is played
+      // (the menu has no "Stop for tonight" in a fight or while a social scene is due).
+      let ended = false;
+      for (let t = 0; t < 12 && !ended; t++) {
         await F.resolve(c, p);
-        await F.wait(c, 300);
+        // The board drawer (opened for a timer or a movement mode) covers the story's cards.
+        if (await c.screen.has("board-close")) { await c.screen.tap("board-close"); await F.wait(c, 150); }
+        if (await c.screen.has("story-choice", { key: "end-fight" })) {
+          await c.screen.tap("story-choice", { where: { key: "end-fight" } });
+          await F.wait(c, 300);
+          continue;
+        }
+        if (await c.screen.has("story-choice", { key: "home" })) { await c.need(p, "story-choice", { where: { key: "home" } }, "End:"); ended = true; }
+        else if (await c.screen.has("story-choice", { key: "stop" })) { await c.need(p, "story-choice", { where: { key: "stop" } }, "End:"); ended = true; }
+        else if (await F.menu(c, p, "Stop for tonight", { optional: true })) ended = true;
+        // Wrapping up: no new fight, and not the encounter (it opens the board, not an ending).
+        else if (!(await F.chooseStory(c, p, { avoid: ["encounter", "brawl"] }))) await F.wait(c, 300);   // a result beat still waiting: answer it next time round
+        await F.wait(c, 200);
       }
-      if (await c.screen.has("story-choice", { key: "home" })) await c.need(p, "story-choice", { where: { key: "home" } }, "End:");
-      else if (await c.screen.has("story-choice", { key: "stop" })) await c.need(p, "story-choice", { where: { key: "stop" } }, "End:");
-      else if (!(await F.menu(c, p, "Stop for tonight"))) return;
+      if (!ended) {
+        const cards = (await c.screen.all("story-choice")).map((x) => x.key).join(", ");
+        const step = await c.page.evaluate(() => { try { const s = JSON.parse(localStorage.getItem("invincible:solo") || "{}"); return JSON.stringify({ closed: s.closed, alert: !!s.alert, awaitingSocial: s.awaitingSocial, resolved: s.resolved, timers: (s.timers || []).length, crises: (s.crises || []).length, level: s.crisisLevel }); } catch (_) { return ""; } });
+        const tags = await c.page.evaluate(() => location.hash + " " + [...new Set([...document.querySelectorAll("[data-bot]")].filter((e) => e.getClientRects().length).map((e) => e.dataset.bot))].join(",")
+          + " · actions: " + [...document.querySelectorAll("[data-bot=dialog-action]")].map((e) => `${e.dataset.botLabel}${e.disabled ? "(disabled)" : ""}${e.getClientRects().length ? "" : "(hidden)"}`).join("|"));
+        await c.find("stall", "No way to end the session after 12 moves", `cards: ${cards} · board: ${step} · on screen: ${tags}`, p); return;
+      }
       await F.wait(c, 200);
       await F.resolve(c, p);
       await F.wait(c, 300);
@@ -253,7 +275,12 @@ module.exports = {
   },
 
   // The AI player's driver (npx play-bots drive …).
+  rulebook: RB.rulebook,
+  ui: UI.ui,
+  ux: UX.ux,
+
   drive: {
+    goRoute: "(r) => { location.hash = '#/' + r; }",
     route: "() => location.hash.replace(/^#\\/?/, '').split('/')[0] || 'home'",
     stateLines: `() => { const h = document.querySelector('[data-bot=hero-vitals]'); if (!h) return []; const d = h.dataset;
       return ['Hero: ' + d.botHero + ' · Health ' + d.botHealth + '/' + d.botHealthmax + ' · Resolve ' + d.botResolve + '/' + d.botResolvemax,
