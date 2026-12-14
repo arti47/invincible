@@ -5211,6 +5211,39 @@ const run = async () => {
   ok("resuming a paused crisis opens the next journal session", resume.reopened && resume.closedCleared, JSON.stringify(resume));
   ok("with a crisis in flight the cover names it rather than 'one tap away'", resume.cover, JSON.stringify(resume));
 
+  // Found by the play bots' health check (v100): after Stop for tonight, a journal session already
+  // open (a line written in the balloon opens one) left the board marked closed while play went on,
+  // and the story menu stopped offering "Stop for tonight".
+  const reopen = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((x) => setTimeout(x, ms));
+    const Store = await import("/src/store.js");
+    const J = await import("/src/journal.js");
+    const Solo = await import("/src/solo.js");
+    const { Settings } = await import("/src/settings.js");
+    const S = await import("/src/screens.js");
+    const wasSolo = Settings.soloMode(); const before = Store.activeCharacterId();
+    const keep = { solo: localStorage.getItem("invincible:solo"), j: localStorage.getItem("invincible:journal"), chars: Store.listCharacters().map((c) => c.id) };
+    localStorage.removeItem("invincible:solo"); J.clearAll();
+    S.firstIssue(); await wait(450);
+    localStorage.setItem("invincible:solo", JSON.stringify({ crisisLevel: 2, alert: "A dam is failing", alertParts: { headline: "A dam is failing" },
+      crises: [], timers: [], allies: [], objectives: [], encounter: null, mode: "alert", log: [], eventChecks: 1, awaitingSocial: false, resolved: 0, closed: true }));
+    J.startSession("Written first", Store.activeCharacterId()); await wait(100);       // a session already open
+    location.hash = "#/home"; await wait(200); location.hash = "#/story"; await wait(400);
+    Solo.soloActions.eventCheck(document.querySelector("#screen .story-board-solo")); await wait(400);
+    document.querySelectorAll(".modal-backdrop").forEach((m) => m.remove()); document.body.classList.remove("modal-open");
+    const out = { closed: JSON.parse(localStorage.getItem("invincible:solo")).closed, inSession: Solo.soloActions.inSession() };
+    location.hash = "#/home"; await wait(200); location.hash = "#/story"; await wait(400);
+    out.stop = [...document.querySelectorAll("#vn-menu [data-choice=stop]")].length > 0;
+    for (const ch of Store.listCharacters()) if (!keep.chars.includes(ch.id)) Store.deleteCharacter(ch.id);
+    if (keep.solo === null) localStorage.removeItem("invincible:solo"); else localStorage.setItem("invincible:solo", keep.solo);
+    if (keep.j === null) J.clearAll(); else localStorage.setItem("invincible:journal", keep.j);
+    if (before) Store.setActiveCharacter(before);
+    Settings.set("soloMode", wasSolo); document.dispatchEvent(new CustomEvent("nav-refresh"));
+    location.hash = "#/home"; await wait(200);
+    return out;
+  });
+  ok("a move after Stop for tonight reopens the sitting even with a journal session already open", reopen.closed === false && reopen.inSession && reopen.stop, JSON.stringify(reopen));
+
   // Reported: "Why this when I haven't generated any crisis" — the board is one per app, and a
   // crisis left by earlier play was handed to a hero who had never rolled it.
   const left = await page.evaluate(async () => {
@@ -5392,6 +5425,52 @@ const run = async () => {
   ok("Home's 'Last time' quotes the latest session, not the oldest", /latest one/.test(wt.lastTime) && !/old one/.test(wt.lastTime), wt.lastTime.slice(0, 200));
   ok("the karma dialog points to Heroes & team for a team", wt.teamLink);
   ok("karma you cannot afford is refused before the dialog asks what you buy", !wt.karmaPrompt && /Not enough karma/.test(wt.karmaToast), JSON.stringify([wt.karmaPrompt, wt.karmaToast]));
+
+  section("Layout and keyboard fixes found by the play bots (v100)");
+  {
+    // A fresh page: a cold Play makes a hero; then the screens the UI and UX bots flagged.
+    const p2 = await context.newPage();
+    p2.on("pageerror", (e) => consoleErrors.push(String(e)));
+    await p2.route("**://*.googleapis.com/**", (r) => r.abort());
+    await p2.goto(base); await p2.waitForFunction(() => document.body.dataset.ready === "true", { timeout: 15000 });
+    await p2.evaluate(() => { localStorage.clear(); localStorage.setItem("invincible:setting:noMotion", "true"); });
+    await p2.reload(); await p2.waitForFunction(() => document.body.dataset.ready === "true", { timeout: 15000 });
+    await p2.click("[data-bot=play-first-issue]"); await p2.waitForTimeout(600);
+    // Keyboard: a choice redraws the scene; focus must not be left on a removed control.
+    await p2.click("[data-bot=story-choice][data-bot-key=alert]"); await p2.waitForTimeout(300);
+    await p2.evaluate(() => document.querySelector("[data-bot=choice]")?.click()); await p2.waitForTimeout(300);
+    await p2.evaluate(() => [...document.querySelectorAll("[data-bot=dialog-action]")].find((b) => b.dataset.botLabel === "Later")?.click()); await p2.waitForTimeout(400);
+    const focus = await p2.evaluate(() => { const a = document.activeElement; return { ok: !!a && a !== document.body && a.isConnected, tag: a && a.tagName } });
+    let tabs = 0;
+    for (; tabs < 12; tabs++) { await p2.keyboard.press("Tab"); if (await p2.evaluate(() => document.activeElement?.matches?.("[data-bot=story-choice]"))) break; }
+    const board = await p2.evaluate(() => { const b = document.querySelector(".vn-hud .story-board-btn"); const r = b && b.getBoundingClientRect(); return r ? [Math.round(r.width), Math.round(r.height)] : null; });
+    ok("after a story choice redraws the scene, focus is on the screen (not a removed control)", focus.ok, JSON.stringify(focus));
+    ok("the story's choice cards are a few Tab presses away", tabs < 6, `${tabs + 1} presses`);
+    ok("the story's Board button is a fingertip target (44×44)", board && board[0] >= 44 && board[1] >= 44, JSON.stringify(board));
+    const skip = await p2.evaluate(() => { document.querySelector(".skip-link").click(); return document.activeElement?.matches?.("[data-bot=story-choice]"); });
+    ok("in the story, Skip to content goes to the choice cards", skip);
+    // Toasts on a phone drop from the top, never over the next step at the foot of the screen.
+    await p2.evaluate(async () => { location.hash = "#/sheet"; await new Promise((r) => setTimeout(r, 300)); (await import("/src/ui.js")).showToast("A test toast", { timeout: 4000 }); });
+    await p2.waitForTimeout(250);
+    const toastTop = await p2.evaluate(() => { const t = document.querySelector(".toast"); return t ? Math.round(t.getBoundingClientRect().top) : null; });
+    ok("on a phone a toast sits at the top of the screen", toastTop !== null && toastTop < 844 / 2, `top ${toastTop}px`);
+    const through = await p2.evaluate(() => { const t = document.querySelector(".toast"); if (!t) return null; const r = t.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !t.contains(hit); });
+    ok("a toast with nothing to press lets taps through to what it covers", through === true, String(through));
+    // 200% text: nothing runs off the screen sideways, and the vitals are not cut.
+    await p2.evaluate(() => { const st = document.createElement("style"); st.id = "big"; st.textContent = "html{font-size:200% !important}"; document.head.appendChild(st); });
+    const off = {};
+    for (const r of ["compendium", "heroes", "sheet"]) {
+      await p2.evaluate((h) => { location.hash = "#/" + h; }, r); await p2.waitForTimeout(400);
+      off[r] = await p2.evaluate(() => [...document.querySelectorAll("#screen *")].filter((e) => { if (e.closest(".segmented, [role=tablist], .sheet-tabs")) return false; const b = e.getBoundingClientRect(); return b.width && (b.left < -1 || b.right > innerWidth + 1); }).slice(0, 3).map((e) => `${e.className} "${(e.textContent || "").trim().slice(0, 20)}"`));
+    }
+    ok("at 200% text no Compendium, Heroes & team or Hero sheet element runs off the screen", Object.values(off).every((x) => !x.length), JSON.stringify(off));
+    // The pill clips its value: the value's right edge must sit inside its pill.
+    const cut = await p2.evaluate(() => [...document.querySelectorAll(".res-pill .res-value")].filter((e) => { if (!e.getClientRects().length) return false; const v = e.getBoundingClientRect(), p = e.closest(".res-pill").getBoundingClientRect(); return v.right > p.right + 1 || e.scrollWidth > e.clientWidth + 1; }).map((e) => e.textContent));
+    ok("at 200% text the Health / Resolve / Karma / Rep values are not cut", !cut.length, JSON.stringify(cut));
+    const rows = await p2.evaluate(() => [...document.querySelectorAll(".track .track-boxes")].filter((e) => e.getClientRects().length).map((e) => { const b = [...e.children].map((c) => c.getBoundingClientRect().top); return new Set(b.map((t) => Math.round(t))).size; }));
+    ok("at 200% text the Health / Resolve tracks keep several boxes a row", rows.length > 0 && rows.every((n) => n <= 4), JSON.stringify(rows));
+    await p2.close();
+  }
 
   // The probe clicks every visible control on every route, which is minutes of work — too slow to
   // sit in front of every commit, and a suite people skip catches nothing. It is opt-in:

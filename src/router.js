@@ -90,6 +90,10 @@ export function route() {
   updateNavState(def.path);
   updateFab();
   document.title = `${def.label} · Invincible Player`;
+  // Keyboard: the control that had focus (the link or button that changed the screen) is gone;
+  // without this the next Tab starts from a stale spot rather than the top of the new screen.
+  const a = document.activeElement;
+  if (!a || a === document.body || !a.isConnected) mount.focus({ preventScroll: true });
 }
 
 /**

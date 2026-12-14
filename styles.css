@@ -134,8 +134,9 @@ body[data-route="home"] .resource-header { top: calc(48px + env(safe-area-inset-
 .hud-who { display: flex; align-items: center; gap: .45rem; min-width: 0; flex: 0 1 auto; text-decoration: none; color: inherit; }
 .hud-who .emblem { width: 38px; height: 38px; flex: 0 0 38px; }
 .hud-name { font-family: var(--font-display); font-size: 1.15rem; letter-spacing: .04em; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 7.5rem; }
-.res-bar { display: flex; gap: .3rem; flex: 1 1 auto; min-width: 0; }
-.res-bar > .res-pill { flex: 1 1 0; }
+.res-bar { display: flex; flex-wrap: wrap; gap: .3rem; flex: 1 1 auto; min-width: 0; }
+/* a pill never narrower than its number: at large text the bar wraps to two rows instead of cutting "11/11" */
+.res-bar > .res-pill { flex: 1 1 3.4rem; min-width: 3.4rem; }
 @media (max-width: 479px) { .hud-name { display: none; } }
 @media (min-width: 560px) { .res-pill.extra { display: flex; } }
 .res-pill {
@@ -146,7 +147,7 @@ body[data-route="home"] .resource-header { top: calc(48px + env(safe-area-inset-
 }
 .res-pill.flat { cursor: default; }
 .res-pill.extra { display: none; }
-.res-label { max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; font-size: .58rem; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; color: var(--muted); line-height: 1.1; }
+.res-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .58rem; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; color: var(--muted); line-height: 1.1; }
 .res-value { font-family: var(--font-display); font-size: 1.05rem; letter-spacing: .04em; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .res-meter { position: absolute; left: 0; bottom: 0; height: 4px; background: currentColor; transition: width .35s var(--ease); }
 .res-pill.health .res-meter { color: var(--danger); }
@@ -408,9 +409,10 @@ span.chip { cursor: default; }
 .char-list { display: grid; grid-template-columns: 1fr; gap: .6rem; }
 @media (min-width: 520px) { .char-list { grid-template-columns: 1fr 1fr; } }
 .char-row {
-  position: relative; display: flex; align-items: center; gap: .7rem; padding: .7rem;
+  position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; padding: .7rem;
   border: 2px solid var(--line); border-radius: var(--radius); background: var(--paper-2);
 }
+.char-row .char-pick { flex: 1 1 12rem; }
 .char-row.active { border-width: 3px; box-shadow: var(--shadow-sm); background: var(--tint-y); }
 .char-row.active::before { content: "Active"; position: absolute; top: -10px; left: .7rem; padding: 0 .45rem; background: var(--accent); color: #121018; border: 2px solid #121018; font: 400 .8rem/1.3 var(--font-display); letter-spacing: .08em; }
 .char-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: .65rem; background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
@@ -436,7 +438,10 @@ span.chip { cursor: default; }
 .identity-head { display: flex; justify-content: space-between; align-items: flex-start; gap: .6rem; }
 .identity-head .chip { flex: 0 0 auto; }
 .tracks { display: grid; gap: .5rem; margin-top: .9rem; }
-.track { display: grid; grid-template-columns: 4.5rem 1fr auto; align-items: center; gap: .5rem; }
+.track { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; }
+.track-label { flex: 0 0 4.5rem; }
+.track .track-boxes { flex: 1 1 8rem; min-width: 0; }
+.track .track-value { margin-left: auto; }
 .track-label { font: 700 .7rem/1 var(--font-body); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .track-boxes { display: flex; flex-wrap: wrap; gap: 3px; }
 .track-box { width: 14px; height: 18px; border: 2px solid var(--line); border-radius: 2px; background: var(--panel); transform: skewX(-8deg); }
@@ -449,9 +454,9 @@ span.chip { cursor: default; }
 
 .kv-grid { display: grid; grid-template-columns: 1fr; gap: 0; margin-top: .4rem; }
 @media (min-width: 520px) { .kv-grid { grid-template-columns: 1fr 1fr; column-gap: 1.2rem; } }
-.kv { display: flex; gap: .5rem; font-size: .93rem; border-bottom: 1px solid color-mix(in srgb, var(--line) 16%, transparent); padding: .45rem 0; }
-.kv .k { color: var(--muted); min-width: 7.5rem; font-size: .8rem; letter-spacing: .06em; text-transform: uppercase; padding-top: .1rem; }
-.kv .v { font-weight: 700; min-width: 0; }
+.kv { display: flex; flex-wrap: wrap; gap: 0 .5rem; font-size: .93rem; border-bottom: 1px solid color-mix(in srgb, var(--line) 16%, transparent); padding: .45rem 0; }
+.kv .k { color: var(--muted); flex: 0 0 7.5rem; font-size: .8rem; letter-spacing: .06em; text-transform: uppercase; padding-top: .1rem; }
+.kv .v { font-weight: 700; flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
 
 .vitals { display: grid; grid-template-columns: 1fr; gap: .6rem; }
 @media (min-width: 480px) { .vitals { grid-template-columns: 1fr 1fr; } }
@@ -692,6 +697,9 @@ summary { cursor: pointer; padding: .35rem 0; font-weight: 700; }
   background: #fffaee; color: #121018; border: 3px solid #121018; border-radius: 22px; padding: .65rem 1rem; font-size: .95rem; font-weight: 700;
   box-shadow: 4px 4px 0 var(--shadow-c); animation: balloon .3s var(--ease) both;
 }
+/* A toast with nothing to press lets taps through to whatever it happens to cover (at large text a
+   toast is tall enough to sit on the next step and catch the tap meant for it). */
+.toast:not(:has(.toast-action)) { pointer-events: none; }
 .toast::after { content: ""; position: absolute; bottom: -14px; left: 28px; width: 18px; height: 14px; background: inherit; border-right: 3px solid #121018; clip-path: polygon(0 0, 100% 0, 15% 100%); }
 .toast::before { content: ""; position: absolute; bottom: -18px; left: 25px; width: 24px; height: 18px; background: #121018; clip-path: polygon(0 0, 100% 0, 10% 100%); }
 .toast.good { background: #d9f7e5; }
@@ -734,7 +742,7 @@ summary { cursor: pointer; padding: .35rem 0; font-weight: 700; }
 
 /* oracle drawer */
 .oracle-fab {
-  position: fixed; z-index: 34; right: var(--gutter); bottom: calc(var(--nav-h) + 18px + env(safe-area-inset-bottom));
+  position: static; margin-top: .5rem;
   display: inline-flex; align-items: center; gap: .4rem; padding: .5rem .9rem .45rem; min-height: 48px;
   font: 400 1.15rem/1 var(--font-display); letter-spacing: .07em; color: #121018;
   background: var(--accent-2); border: 3px solid #121018; border-radius: 999px; box-shadow: 3px 3px 0 var(--shadow-c); cursor: pointer;
@@ -930,7 +938,6 @@ summary { cursor: pointer; padding: .35rem 0; font-weight: 700; }
   .fab { position: static; transform: none; }
   .fab:hover { transform: rotate(-12deg) scale(1.05); }
   .fab:active { transform: scale(.94); }
-  .oracle-fab { bottom: 24px; }
   .toasts { bottom: 24px; }
   .wizard-nav { bottom: 12px; }
   .screen { max-width: 1240px; padding: 1.4rem 2rem; }
@@ -1153,6 +1160,8 @@ summary { cursor: pointer; padding: .35rem 0; font-weight: 700; }
 .screen > .card:not(.drawer):not(.next-step):nth-of-type(3n+2) { rotate: .18deg; }
 .screen > .card:not(.drawer):not(.next-step):nth-of-type(3n) { rotate: -.08deg; }
 body.no-motion .screen > .card { rotate: none; }
+/* a slight turn on a very tall card throws its top edge sideways (the Compendium at large text sat 55px off the screen) */
+.screen > .card:not(.drawer):not(.next-step):has(.npc-list, .gear-list, .rules-list, .glossary, .power-list, .char-list) { rotate: none; }
 /* Help as a speech balloon */
 .modal.help-sheet .modal-body > div {
   position: relative; background: var(--paper-2); border: 3px solid var(--line); border-radius: 22px;
@@ -1584,7 +1593,7 @@ body.game-mode .screen { padding-top: .5rem; }
 .vn-meter.resolve .vn-bar > span { background: var(--accent-2); }
 .vn-meter strong { grid-row: 2; grid-column: 1; font: 400 1.05rem/1 var(--font-display); }
 .vn-hud .story-stat { flex: 0 0 auto; }
-.vn-hud .story-board-btn { margin-left: 0; padding: .3rem .45rem; }
+.vn-hud .story-board-btn { margin-left: 0; padding: .3rem .45rem; min-width: 44px; min-height: 44px; justify-content: center; }
 .vn-menu-btn { flex: 0 0 auto; }
 
 /* The stage: one scene at a time. */
@@ -1701,6 +1710,9 @@ body.no-motion .vn-scene.enter, body.no-motion .vn-hit, body.no-motion .vn-sheet
 .vn-stage { flex: 1 0 auto; }
 .vn-stage > .vn-scene { flex: 1 0 auto; }
 body.game-mode .toasts { top: calc(64px + env(safe-area-inset-top)); bottom: auto; }
+/* Phones: toasts drop from the top, as they do in game mode — at the foot they sat on the next step
+   (the wizard's "Create hero", the Roll list) and caught the tap meant for it. */
+@media (max-width: 899px) { body:not(.game-mode) .toasts { top: calc(var(--hud-h, 64px) + 8px + env(safe-area-inset-top)); bottom: auto; } }
 .vn .story-pending:not(:empty) { flex: 1 0 auto; justify-content: center; padding: .6rem; border: 3px solid var(--line); border-radius: var(--radius);
   box-shadow: var(--shadow); background: linear-gradient(180deg, #0b1a3d 0%, #1b2f6b 70%, #2a2350 100%); }
 .vn-text.vn-hint { margin-top: .35rem; font-size: .95rem; opacity: .85; }

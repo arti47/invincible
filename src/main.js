@@ -10,6 +10,13 @@ import { installFeedback } from "./feedback.js";
 
 function boot() {
   applyTheme();
+  // "Skip to content": in the story it goes straight to the choice cards (the next step);
+  // elsewhere to the screen. The router is hash-based, so the link's own #screen is not followed.
+  document.querySelector(".skip-link")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    const target = document.querySelector("#screen .story-choices .story-choice") || document.getElementById("screen");
+    target?.focus();
+  });
   const screen = $("#screen");
   const nav = $("#bottom-nav");
   const header = $("#resource-header");

@@ -46,7 +46,12 @@ export function debounce(fn, ms = 250) {
 
 /** One element of an array, uniformly at random. */
 export const pickOne = (a) => a[Math.floor(Math.random() * a.length)];
-export function d6() { return 1 + Math.floor(Math.random() * 6); }
+// Test hook: the play bots queue the next faces in window.__pbDice (empty for every player).
+export function d6() {
+  const q = globalThis.__pbDice;
+  if (q && q.length) return q.shift();
+  return 1 + Math.floor(Math.random() * 6);
+}
 export function d3() { return Math.ceil(d6() / 2); }
 export function roll2d6() { return d6() + d6(); }
 export function d66() { return d6() * 10 + d6(); }
