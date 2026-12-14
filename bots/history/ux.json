@@ -331,5 +331,23 @@
    "lost-place": 2,
    "unvisited": 4
   }
+ },
+ {
+  "at": "2026-12-14T05:23:26.124Z",
+  "ease": 93,
+  "fails": 0,
+  "warns": 22,
+  "ease:large-text": 93,
+  "byPersona": {
+   "large-text": 93
+  },
+  "kinds": {
+   "jargon": 11,
+   "no-primary": 5,
+   "small-target": 2,
+   "reading-level": 2,
+   "lost-place": 2,
+   "unvisited": 4
+  }
  }
 ]

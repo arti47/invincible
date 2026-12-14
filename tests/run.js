@@ -5469,6 +5469,60 @@ const run = async () => {
     ok("at 200% text the Health / Resolve / Karma / Rep values are not cut", !cut.length, JSON.stringify(cut));
     const rows = await p2.evaluate(() => [...document.querySelectorAll(".track .track-boxes")].filter((e) => e.getClientRects().length).map((e) => { const b = [...e.children].map((c) => c.getBoundingClientRect().top); return new Set(b.map((t) => Math.round(t))).size; }));
     ok("at 200% text the Health / Resolve tracks keep several boxes a row", rows.length > 0 && rows.every((n) => n <= 4), JSON.stringify(rows));
+    // The rest of the 200% text problems the UI bots found: each part stays inside its own box.
+    const inside = {};
+    const within = async (route, prep, sels) => {
+      await p2.evaluate((h) => { location.hash = "#/" + h; }, route); await p2.waitForTimeout(400);
+      if (prep) await prep(); await p2.waitForTimeout(250);
+      return p2.evaluate((ss) => {
+        const bad = [];
+        for (const s of ss) for (const box of document.querySelectorAll(s)) {
+          if (!box.getClientRects().length) continue;
+          const b = box.getBoundingClientRect();
+          for (const k of box.querySelectorAll("*")) {
+            const r = k.getBoundingClientRect();
+            // Decorative parts (aria-hidden: a rotated caret's box) are not content.
+            if (!r.width || !k.getClientRects().length || getComputedStyle(k).position === "absolute" || k.closest("[aria-hidden=true]")) continue;
+            if (r.right > b.right + 1 || r.left < b.left - 1 || r.right > innerWidth + 1) { bad.push(`${s} > ${k.className || k.tagName} "${(k.textContent || "").trim().slice(0, 18)}"`); break; }
+          }
+          if (box.scrollHeight > box.clientHeight + 1 && getComputedStyle(box).overflow !== "visible") bad.push(`${s} clips "${(box.textContent || "").trim().slice(0, 18)}"`);
+        }
+        return bad.slice(0, 3);
+      }, sels);
+    };
+    inside.create = await within("create", null, [".wizard-nav"]);
+    inside.journal = await within("journal", null, [".session-title"]);
+    const titleW = await p2.evaluate(() => { const t = document.querySelector(".session-head > span:last-child"); return t ? Math.round(t.getBoundingClientRect().width) : null; });
+    if (titleW !== null && titleW < 120) inside.journal.push(`title squeezed to ${titleW}px`);
+    inside.learn = await within("learn", null, [".stat-tile"]);
+    inside.powers = await within("sheet", async () => { await p2.evaluate(() => [...document.querySelectorAll("#screen [role=tab]")][1]?.click()); }, [".power-row"]);
+    inside.compendium = await within("compendium", null, [".npc-row"]);
+    inside.fight = await within("combat", async () => {
+      await p2.evaluate(() => document.querySelector("[data-bot=board][data-bot-do=start]")?.click()); await p2.waitForTimeout(300);
+      await p2.evaluate(() => document.querySelector("[data-bot=board][data-bot-do=add-opponent], [data-bot=board][data-bot-do=add]")?.click()); await p2.waitForTimeout(300);
+      await p2.evaluate(() => [...document.querySelectorAll("[data-bot=choice]")].find((c) => c.dataset.botMinion !== "1" && !/^(Your hero|Name one)/.test(c.dataset.botLabel || ""))?.click()); await p2.waitForTimeout(400);
+    }, [".init-card"]);
+    // …and the text in a power or NPC row is never squeezed into a sliver beside its badge.
+    for (const [route, sel, prep] of [["sheet", ".power-main", async () => { await p2.evaluate(() => [...document.querySelectorAll("#screen [role=tab]")][1]?.click()); }], ["compendium", ".npc-main", null]]) {
+      await p2.evaluate((h) => { location.hash = "#/" + h; }, route); await p2.waitForTimeout(400); if (prep) { await prep(); await p2.waitForTimeout(250); }
+      const w = await p2.evaluate((s) => Math.min(...[...document.querySelectorAll(s)].filter((e) => e.getClientRects().length).map((e) => e.getBoundingClientRect().width)), sel);
+      if (!(w >= 120)) (inside[route] = inside[route] || []).push(`${sel} squeezed to ${Math.round(w)}px`);
+    }
+    ok("at 200% text the wizard bar, journal headings, stat tiles, power rows, NPC rows and initiative cards keep their contents inside", Object.values(inside).every((x) => !x.length), JSON.stringify(inside));
+    await p2.evaluate(() => document.getElementById("big")?.remove());
+    // Dark mode: the outlined Wipe button's text must read against the card it sits on.
+    const wipe = await p2.evaluate(async () => {
+      document.documentElement.dataset.theme = "dark"; location.hash = "#/journal"; await new Promise((r) => setTimeout(r, 400));
+      const b = [...document.querySelectorAll(".session-tools .btn")].find((x) => x.textContent.trim() === "Wipe");
+      if (!b) return null;
+      const rgb = (c) => (c.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+      const lum = ([r, g, bb]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(bb); };
+      let bg = null; for (let e = b; e && !bg; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (!/rgba\(0, 0, 0, 0\)|transparent/.test(c)) bg = c; }
+      const a = lum(rgb(getComputedStyle(b).color)), z = lum(rgb(bg || "rgb(255,255,255)"));
+      delete document.documentElement.dataset.theme;
+      return Math.round(((Math.max(a, z) + 0.05) / (Math.min(a, z) + 0.05)) * 10) / 10;
+    });
+    ok("in dark mode the journal's outlined Wipe button reads against its card (contrast ≥ 3)", wipe !== null && wipe >= 3, String(wipe));
     await p2.close();
   }
 

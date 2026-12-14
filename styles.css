@@ -502,7 +502,7 @@ span.chip { cursor: default; }
   transition: transform .1s, box-shadow .1s;
 }
 .power-row:hover, .gear-row:hover { box-shadow: var(--shadow-sm); transform: translate(-1px, -1px); }
-.power-row strong { font: 400 1.2rem/1.1 var(--font-display); letter-spacing: .04em; }
+.power-row strong { font: 400 1.2rem/1.1 var(--font-display); letter-spacing: .04em; overflow-wrap: anywhere; }
 .power-row p { margin: .2rem 0 0; }
 .npc-row { align-items: flex-start; }
 .npc-pick { flex: 1; text-align: left; background: none; border: 0; font: inherit; color: inherit; cursor: pointer; padding: 0; }
@@ -581,7 +581,10 @@ body.no-motion .sfx, body.no-motion .die, body.no-motion .screen > * { animation
   display: flex; align-items: center; justify-content: space-between; gap: .5rem;
   background: var(--panel); border: 3px solid var(--line); border-radius: var(--radius); padding: .5rem; box-shadow: var(--shadow);
 }
-.budget { font: 700 .8rem/1.3 var(--font-body); color: var(--muted); text-align: center; flex: 1; }
+.budget { font: 700 .8rem/1.3 var(--font-body); color: var(--muted); text-align: center; flex: 1 1 6rem; min-width: 0; }
+/* At large text Back · points · Next do not fit one line: the bar wraps and Next stays on the right. */
+.wizard-nav { flex-wrap: wrap; }
+.wizard-nav > :last-child { margin-left: auto; }
 .source-grid { display: grid; grid-template-columns: 1fr; gap: .5rem; }
 @media (min-width: 620px) { .source-grid { grid-template-columns: 1fr 1fr; } }
 .power-picker, .talent-picker { display: flex; flex-direction: column; gap: .35rem; max-height: 60vh; overflow-y: auto; }
@@ -605,7 +608,7 @@ body.no-motion .sfx, body.no-motion .die, body.no-motion .screen > * { animation
 .init-rail { display: flex; gap: .5rem; overflow-x: auto; padding: .4rem .1rem .8rem; margin: .4rem 0 0; scrollbar-width: none; }
 .init-rail::-webkit-scrollbar { display: none; }
 .init-card {
-  flex: 0 0 auto; width: 64px; height: 88px; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  flex: 0 0 auto; width: 64px; min-height: 88px; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
   border: 2px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); padding: .25rem;
   box-shadow: 2px 2px 0 var(--shadow-c);
 }
@@ -969,7 +972,9 @@ summary { cursor: pointer; padding: .35rem 0; font-weight: 700; }
 
 /* power-type badges: one colour per type */
 .power-row { justify-content: flex-start; }
-.power-main { flex: 1; min-width: 0; }
+/* the text drops below the type badge / avatar when it would be squeezed into a sliver (large text) */
+.power-row, .npc-row { flex-wrap: wrap; }
+.power-main { flex: 1 1 9rem; min-width: 0; }
 .ptype { --pt: var(--accent-2); flex: 0 0 52px; display: flex; flex-direction: column; align-items: center; gap: 2px; align-self: stretch; justify-content: center;
   border-radius: var(--radius); background: color-mix(in srgb, var(--pt) 16%, transparent); color: var(--pt); border: 2px solid var(--pt); padding: .25rem 0; }
 .ptype-name { font: 700 .55rem/1 var(--font-body); letter-spacing: .06em; text-transform: uppercase; color: var(--ink); }
@@ -990,7 +995,7 @@ summary { cursor: pointer; padding: .35rem 0; font-weight: 700; }
 .npc-avatar { flex: 0 0 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; border: 2px solid var(--line); background: var(--chipbg); color: var(--ink); }
 .npc-avatar svg { width: 22px; height: 22px; }
 .npc-row { justify-content: flex-start; }
-.npc-main { flex: 1; min-width: 0; }
+.npc-main { flex: 1 1 9rem; min-width: 0; overflow-wrap: anywhere; }
 .npc-row[data-group="Adversaries"] .npc-avatar { background: var(--danger); color: #fff; border-color: var(--danger); }
 .npc-row[data-group="Minions"] .npc-avatar { background: var(--warn); color: #121018; }
 .npc-row[data-group="Creatures"] .npc-avatar { background: var(--good); color: #fff; }
@@ -1024,7 +1029,7 @@ summary { cursor: pointer; padding: .35rem 0; font-weight: 700; }
 
 /* journal session tools sit in one quiet row; destructive stays outlined, not a red slab */
 .session-tools { flex-direction: row !important; flex-wrap: wrap; gap: .35rem; margin: .4rem 0 .2rem; }
-.session-tools .btn.danger { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.session-tools .btn.tiny.danger { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
 /* in the night palette an ink-filled segment vanishes into the panel; selected takes the yellow */
 :root[data-theme="dark"] .segmented > .chip.selected { background: var(--accent); color: #121018; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .segmented > .chip.selected { background: var(--accent); color: #121018; } }
@@ -1048,7 +1053,7 @@ summary { cursor: pointer; padding: .35rem 0; font-weight: 700; }
 .rule-entry > summary::after { margin-left: .6rem; }
 
 /* stat strip in stat blocks: six tiles, physical tinted magenta, mental cyan */
-.stat-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .3rem; margin: .5rem 0 .7rem; }
+.stat-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(2.6rem, 1fr)); gap: .3rem; margin: .5rem 0 .7rem; }
 .stat-tile { display: flex; flex-direction: column; align-items: center; padding: .3rem 0 .25rem; border: 2px solid var(--line); border-radius: var(--radius); background: var(--paper-2); }
 .stat-tile:nth-child(-n+3) { background: color-mix(in srgb, var(--magenta) 8%, var(--paper-2)); }
 .stat-tile:nth-child(n+4) { background: color-mix(in srgb, var(--accent-2) 8%, var(--paper-2)); }
@@ -1338,6 +1343,9 @@ body.no-motion .npc-row[data-group]:hover { transform: none; }
   .npc-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem .6rem; }
   .npc-list > :not(.npc-row):not(.gear-row) { grid-column: 1 / -1; }
 }
+/* the title takes its own line under the caret and issue badge when it would be squeezed (large text) */
+.session-head { flex-wrap: wrap; }
+.session-head > span:last-child { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
 .session-head .muted { font: 400 .78rem/1.2 var(--font-body); letter-spacing: 0; text-transform: none; }
 .tap-hint { display: inline-flex; align-items: center; gap: .15rem; } .tap-hint svg { flex: 0 0 auto; }
 
@@ -1436,7 +1444,7 @@ body.no-motion .npc-row[data-group]:hover { transform: none; }
 .tutorial-steps > li:nth-child(even) { rotate: .25deg; } .tutorial-steps > li:nth-child(odd) { rotate: -.2deg; }
 body.no-motion .tutorial-steps > li { rotate: 0deg; }
 @media (min-width: 700px) { .tutorial-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.learn-stars { display: flex; gap: .2rem; margin: .3rem 0 0; font-size: 1.35rem; line-height: 1; }
+.learn-stars { display: flex; flex-wrap: wrap; gap: .2rem; margin: .3rem 0 0; font-size: 1.35rem; line-height: 1; }
 .learn-stars .star { color: color-mix(in srgb, var(--ink) 22%, transparent); -webkit-text-stroke: 1px var(--line); }
 .learn-stars .star.on { color: var(--accent); }
 .tut-chapter.read > h3 { position: relative; }
