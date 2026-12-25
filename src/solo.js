@@ -1,7 +1,7 @@
 // solo.js — Crisis Mode assistant (Ch.9): event checks, response engines, and the four timers.
 
 import { el, clear, uid, clamp, d6, d66, roll2d6, tableLookup, pickOne, STORAGE_PREFIX } from "./core.js";
-import { modal, showToast, promptModal, chooseModal, announce, helpPanel, confirmModal, sfx } from "./ui.js";
+import { modal, showToast, promptModal, chooseModal, announce, helpPanel, sfx } from "./ui.js";
 import * as S from "../data-solo.js";
 import { NPC_PROFILES } from "../data-npcs.js";
 import { ADVERSARIES } from "../data-monsters.js";
@@ -13,6 +13,7 @@ import * as Journal from "./journal.js";
 import { setLearnTab } from "./learn.js";
 import { openAttributeGuide, askAttributeScore, openKarma } from "./sheet.js";
 import * as Combat from "./combat.js";
+import { ideaChips } from "./plain.js";
 
 import { icon } from "./icons.js";
 import { crisisDial, bomb, road, squad, radar } from "./art.js";
@@ -30,6 +31,13 @@ function botRead(node, name, data) {
   for (const [k, v] of Object.entries(data || {})) if (v !== undefined && v !== null) node.setAttribute(`data-bot-${k}`, Array.isArray(v) ? v.join(",") : String(v));
   return node;
 }
+
+/** Dice arithmetic goes in small print under the plain sentence, never in front of it. */
+const fine = (text) => el("p", { class: "muted small fine", text });
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const lower = (s) => String(s).toLowerCase();
+/** A table line used as a name inside a sentence: no full stop of its own. */
+const asName = (s) => String(s || "").trim().replace(/\.$/, "");
 
 function load() {
   try { return { ...defaults(), ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; } catch { return defaults(); }
@@ -122,15 +130,27 @@ export function soloStageCard() {
   // the tools, the moves — lives only on the Play screen, so the two never read as duplicates.
   const card = el("section", { class: "card next-step play-bar", id: "solo-stage" });
 
-  // The issue number: sessions played so far, plus this one if it is not open yet.
-  const issue = Journal.listSessions().length + (Journal.openSession() ? 0 : 1);
+  // The issue number: issues played so far, plus this one if it is not open yet.
+  // A sitting that carries on a crisis is still the same issue.
+  const paused = !running && unfinished(state);
+  const issue = Journal.issueNumber(Journal.openSession()?.id || null, { carryOn: paused });
+  if (paused) {
+    const what = asName(state.alertParts?.headline || state.alert) || "your hero gets home";
+    put(card,
+      el("h2", { class: "sr-only", text: `Issue #${issue} — part way through` }),
+      el("a", { class: "btn primary big title-play", href: "#/story", "data-bot": "play-issue" }, `Carry on: ${what.length > 44 ? `${what.slice(0, 42)}…` : what}`),
+      el("p", { class: "muted small", text: `You stopped part way through issue #${issue}. Everything is saved, and ${state.alert ? "the crisis is still waiting for you" : "only a quiet scene and the way home are left"}.` }),
+      el("div", { class: "row-actions" },
+        el("button", { class: "btn ghost", onclick: () => Combat.howToPlay() }, "How do I play?")));
+    return card;
+  }
   if (!running) {
     // Cold, or between sessions. Say what carried over, then offer the one control that starts play.
     const last = lastClosing(state);
     put(card,
       el("h2", { class: "sr-only", text: `Issue #${issue} — ready to play` }),
       el("a", { class: "btn primary big title-play", href: "#/story", "data-bot": "play-issue" }, `Start issue #${issue}`),
-      el("p", { class: "muted small", text: last ? `Last time: ${last}` : "Crisis Mode is your Game Master: it rolls what happens, you say what your hero does." }),
+      el("p", { class: "muted small", text: last ? `Last time: ${last}` : "The app rolls the dice and throws trouble at you. You say what happens." }),
       state.crisisLevel > 0
         ? el("p", { class: "muted small", text: `Crisis level ${state.crisisLevel} — ${phase.name} — carries into tonight.` })
         : null,
@@ -181,6 +201,9 @@ export function currentStep(state) {
 
   if (!state.alert) return 0;              // 1. generate a crisis alert
   if (!state.eventChecks) return 1;        // 2. crisis level 0, begin event checks
+  // A danger that has struck leaves no timer running, but play does not go back a step: with no
+  // other crisis waiting to be taken on, the hero is still in the middle of this one.
+  if (!state.timers.length && state.struck && !(state.crises || []).length) return 3;
   if (!state.timers.length) return 2;      // 3. choose a crisis, start timers
   return 3;                                // 4. make checks, track timers
 }
@@ -273,12 +296,11 @@ async function stopForTonight(state, mount) {
     title,
     body: el("div", {},
       el("p", { class: "lede", text: won
-        ? "The crisis is behind you. Close the sitting here and pick the campaign up next time."
-        : "Leave the crisis exactly where it is and pick it up next time." }),
+        ? "The crisis is over. Stop here and start a new one next time."
+        : "Everything is saved exactly as it is now. The crisis waits for you, and you carry on next time." }),
       el("p", { class: "muted small", text: won
-        ? `Crisis level ${state.crisisLevel} (${phaseFor(state.crisisLevel).name}) carries into the next session. Nothing is rolled or reset.`
-        : `${live} timer${live === 1 ? "" : "s"} still running, crisis level ${state.crisisLevel} (${phaseFor(state.crisisLevel).name}). Nothing is rolled or reset — your hero does not rest, because the emergency is not over.` }),
-      el("p", { class: "muted small", text: "If your hero can go home and recover, use Head home instead — that is the one that rests you and pays objective karma." })),
+        ? "Your hero does not rest yet. Head home is the ending that heals them and pays the karma for goals you reached."
+        : `Your hero does not rest or heal, because the danger is not dealt with yet.${live ? ` ${plural(live, "danger")} still on the way.` : ""}` })),
     actions: [
       { label: "Keep playing", value: false, variant: "ghost" },
       { label: won ? "End it here" : "Stop here", value: true, variant: "primary" },
@@ -293,11 +315,11 @@ async function stopForTonight(state, mount) {
     : `Session closed: paused mid-crisis at level ${state.crisisLevel}. Still out there: ${headline}.`;
   logEvent(state, line);
   Journal.record({ kind: "lifecycle", text: won
-    ? `Session closed — the crisis was resolved. Crisis level ${state.crisisLevel}.`
-    : `Session paused mid-crisis — ${headline}, crisis level ${state.crisisLevel}.` });
+    ? "Stopped for tonight. The crisis is over."
+    : `Stopped for tonight. The crisis is waiting: ${asName(headline)}.`, detail: { fine: `Crisis level ${state.crisisLevel}` } });
   Journal.endSession();
   save(state);
-  showToast("Session closed. Home will pick up from here next time.", { variant: "good", timeout: 6000 });
+  showToast("Saved. You can close the app.", { variant: "good", timeout: 6000 });
   renderSolo(mount);
 }
 
@@ -307,11 +329,11 @@ async function headHome(state, mount) {
   const reached = (state.objectives || []).filter((o) => o.status === "reached");
   const owed = reached.reduce((n, o) => n + (o.karma || 0), 0);
   const body = el("div", {},
-    el("p", { class: "lede", text: "A few hours' rest: all Health and all Resolve return." }),
+    el("p", { class: "lede", text: "Your hero goes home and rests: all Health and all Resolve come back. This ends the issue, and it is saved." }),
     reached.length
-      ? el("p", { text: `${reached.length} reached objective${reached.length === 1 ? "" : "s"} paying ${owed} karma.` })
-      : el("p", { class: "muted small", text: "No objectives reached this time — solo karma comes from objective timers, not the session questions." }),
-    el("p", { class: "muted small", text: "Karma is spent between sessions, in a safe location. Home counts." }));
+      ? el("p", { text: `${reached.length} reached goal${reached.length === 1 ? "" : "s"} paying ${owed} karma.` })
+      : el("p", { class: "muted small", text: "No goal waiting to be paid. Karma comes from the goals your hero reaches." }),
+    el("p", { class: "muted small", text: "Karma: points that make your hero better. You spend them here, between issues." }));
   const go = await modal({ title: "Head home", body,
     actions: [{ label: "Not yet", value: false, variant: "ghost" }, { label: "Rest and recover", value: true, variant: "primary" }] }).promise;
   if (!go) return;
@@ -331,13 +353,13 @@ async function headHome(state, mount) {
   const openObjectives = (state.objectives || []).filter((o) => o.status !== "reached")
     .map((o) => o.name).filter(Boolean);
   const recap = [
-    resolvedCount ? `${resolvedCount} crisis${resolvedCount === 1 ? "" : "es"} resolved` : "nothing resolved",
-    reached.length ? `${reached.length} objective${reached.length === 1 ? "" : "s"} reached (+${owed} karma)` : null,
-    `crisis level ${state.crisisLevel} (${phaseFor(state.crisisLevel).name})`,
+    resolvedCount ? `${resolvedCount} ${resolvedCount === 1 ? "crisis" : "crises"} dealt with` : "no crisis closed",
+    reached.length ? `${reached.length} goal${reached.length === 1 ? "" : "s"} reached (+${owed} karma)` : null,
+    state.crisisLevel ? `crisis level ${state.crisisLevel} (${phaseFor(state.crisisLevel).name})` : null,
   ].filter(Boolean).join(" · ");
   const hook = [
     left.length ? `Still out there: ${left.join("; ")}.` : null,
-    openObjectives.length ? `Unfinished: ${openObjectives.join("; ")}.` : null,
+    openObjectives.length ? `Goal not reached yet, so you can carry on with it next time: ${openObjectives.map(asName).join("; ")}.` : null,
     state.crisisLevel >= 4 ? "The next alert starts from that raised crisis level, so it will bite harder." : null,
   ].filter(Boolean).join(" ");
 
@@ -347,11 +369,13 @@ async function headHome(state, mount) {
   state.crises = [];
   state.eventChecks = 0;
   state.resolved = 0;
+  state.struck = false;
+  state.fightOver = false;
   state.alertParts = null;
   state.closed = true;
   // Prefixed so the Home card can find it again and open with "Last time: …".
-  logEvent(state, `Session closed: ${recap}.${hook ? ` ${hook}` : ""}`);
-  Journal.record({ kind: "lifecycle", text: `Session closed — ${recap}.${hook ? ` ${hook}` : ""}` });
+  logEvent(state, `Session closed: ${recap}.${hook ? ` ${hook}` : ""}`, { boardOnly: true });
+  Journal.record({ kind: "lifecycle", text: `Home safe. ${recap.charAt(0).toUpperCase() + recap.slice(1)}.${hook ? ` ${hook}` : ""}` });
   Journal.endSession();
   save(state);
 
@@ -360,11 +384,12 @@ async function headHome(state, mount) {
   const hero = Store.activeCharacter();
   const canSpend = !!(hero && hero.state.karma > 0);
   const closed = await modal({
-    title: "Session closed",
+    title: "Home safe",
     body: el("div", {},
-      el("p", { class: "lede", text: recap.charAt(0).toUpperCase() + recap.slice(1) + "." }),
+      el("p", { class: "lede", text: "Saved. You can close the app now, or carry on." }),
+      el("p", { text: recap.charAt(0).toUpperCase() + recap.slice(1) + "." }),
       hook ? el("p", { class: "warn", text: hook }) : el("p", { class: "muted small", text: "Nothing is left hanging — the next session starts clean." }),
-      el("p", { class: "muted small", text: "Karma spending is open now, between sessions. When you sit down again, Home will pick up from here." })),
+      el("p", { class: "muted small", text: "Karma: points that make your hero better. You can spend them now, or keep them for later." })),
     actions: canSpend
       ? [{ label: "Later", value: false, variant: "ghost" }, { label: `Spend karma (${hero.state.karma})`, value: "spend", variant: "primary" }]
       : [{ label: "Done", variant: "primary" }],
@@ -444,14 +469,6 @@ async function checkOffscreenAllies(state) {
 /** A sitting has closed: every group is owed a fresh check next time. */
 function resetAllyChecks(state) { for (const a of state.allies || []) a.checked = false; }
 
-/** Guide, don't block: warn when acting out of order, then run the action anyway. */
-function offSequence(state, want, label) {
-  const cur = currentStep(state);
-  if (cur === want) return;
-  showToast(`Out of sequence — step ${cur + 1} is "${S.SOLO_SETUP.loop[cur]}". Running ${label} anyway.`,
-    { variant: "warn", timeout: 5500 });
-}
-
 /** Bonus-6 effects: offered wherever a solo roll leaves a spare 6 (one per roll). */
 function bonusSixBlock(state, sixes) {
   if (sixes < 2) return null;
@@ -475,7 +492,18 @@ export function phaseFor(level) {
 const diceRow = (faces) => el("div", { class: "dice-row" },
   ...faces.map((f) => el("span", { class: `die ${f === 6 ? "six" : f === 1 ? "one" : ""}`, text: String(f) })));
 
-function logEvent(state, text) {
+/**
+ * Open the journal session for this sitting. Carrying on a crisis after a stop is the SAME issue:
+ * the session is marked `continues`, so issue numbers count crises, not sittings.
+ */
+const unfinished = (state) => !!(state.alert || state.awaitingSocial || state.resolved);
+export function openSitting(state = load(), heroId = Store.activeCharacter()?.id || null) {
+  const headline = state.alertParts?.headline || state.alert || "";
+  return Journal.startSession(headline ? `${asName(headline)} (continued)` : "", heroId, { continues: unfinished(state) });
+}
+
+/** `tag` names the kind of moment (plain.js), `fine` is the dice detail for the small print. */
+function logEvent(state, text, { tag = null, fine: small = null, minor = false, boardOnly = false } = {}) {
   // Resuming a paused crisis IS the start of the next sitting. Only an alert used to open a journal
   // session, so after "Stop for tonight" every later beat landed unfiled and the story stage never
   // moved off its cover. The closing line itself is written before the session ends, so it never
@@ -484,16 +512,13 @@ function logEvent(state, text) {
   // line written in the story's balloon opens one first); otherwise the board stayed "closed" while
   // play went on, and the story menu stopped offering "Stop for tonight".
   if (!/^Session closed/.test(text)) {
-    if (!Journal.openSession()) {
-      const headline = state.alertParts?.headline || state.alert || "";
-      Journal.startSession(headline ? `${headline} (continued)` : "", Store.activeCharacter()?.id || null);
-    }
+    if (!Journal.openSession()) openSitting(state);
     state.closed = false;
   }
-  state.log.unshift({ id: uid("log"), at: Date.now(), text, note: "" });
+  state.log.unshift({ id: uid("log"), at: Date.now(), text: small ? `${text} (${small})` : text, note: "" });
   state.log = state.log.slice(0, 60);
   // The crisis log stays as the at-a-glance view of the current crisis; the journal is the record.
-  Journal.record({ kind: "solo", text, characterId: Store.activeCharacter()?.id || null });
+  if (!boardOnly) Journal.record({ kind: "solo", text, characterId: Store.activeCharacter()?.id || null, detail: tag || small ? { tag, fine: small, ...(minor ? { minor: true } : {}) } : null });
   announce(text);
 }
 
@@ -559,35 +584,35 @@ const MOVES = [
   // the list described only what happens AROUND the hero and never what the hero does.
   { key: "risky", label: "I tried something risky",
     when: "Climbing, persuading, hacking, lifting, sneaking — anything that could fail.",
-    fires: "An attribute roll — the app shows which attribute and rolls it",
+    fires: "whether it works. You pick what your hero is good at",
     steps: ["roll"] },
   { key: "brawl", label: "A fight broke out",
     when: "You attacked someone, or someone came at you.",
-    fires: "Action scene — pick the enemy, draw initiative, fight on the Action screen",
+    fires: "the fight, turn by turn. You pick the enemy",
     steps: ["combat"], timers: ["ally"] },
   { key: "zone", label: "I moved to a new place",
-    when: "Walking into the next zone, room, street or corridor.",
-    fires: "Encounter check · crisis timers",
+    when: "Into the next room, street or building.",
+    fires: "are enemies near, and is the danger closer",
     steps: ["encounter", "timers"], timers: ["encounter", "crisis"] },
   { key: "search", label: "I searched, waited or worked on something",
     when: "Lingering anywhere for a few minutes or more — searching, picking a lock, treating the wounded.",
-    fires: "Encounter check · crisis timers at +1 die (it took time)",
+    fires: "are enemies near, and is the danger closer (one die more, because it took time)",
     steps: ["encounter", "timers+"], timers: ["encounter", "crisis"] },
-  { key: "milestone", label: "Something moved my objective",
+  { key: "milestone", label: "I got closer to my goal, or lost ground",
     when: "You learned something, reached somewhere, or lost ground. For or against — both count.",
-    fires: "Objective check · event check",
+    fires: "does the goal move, and does anything new happen",
     steps: ["objective", "event"], timers: ["objective"] },
   { key: "allies", label: "My allies faced danger",
     when: "The group fought, held a line, evacuated people, or tried something risky.",
-    fires: "Ally check",
+    fires: "how your allies hold up",
     steps: ["ally"], timers: ["ally"] },
   { key: "fight", label: "A fight or a long scene ended",
     when: "Combat is over, or a chase, or anything that ate real time.",
-    fires: "Crisis timers at +1 die · event check",
+    fires: "is the danger closer (one die more, because it took time), and does anything new happen",
     steps: ["timers+", "event"], timers: ["crisis"] },
   { key: "scene", label: "Time jumped, or the scene changed",
     when: "You travelled, waited hours, or tied off a chunk of the mission.",
-    fires: "Crisis timers · event check",
+    fires: "is the danger closer, and does anything new happen",
     steps: ["timers", "event"], timers: ["crisis"] },
   // The two moves that START a timer. What the hero does decides when a timer begins as much as
   // when one rolls: a new goal is an objective (Ch.9: name it and give it a starting status), and
@@ -595,15 +620,15 @@ const MOVES = [
   // stopped, start another").
   { key: "goal", label: "I set my hero a goal",
     when: "You decided what would settle this — rescue them, stop it, find it, get out.",
-    fires: "Starts an objective timer — it is where solo karma comes from",
+    fires: "nothing yet. It starts a goal: reaching it earns karma",
     steps: ["startObjective"], timers: [] },
   { key: "danger", label: "A danger went off, was stopped, or a new one appeared",
-    when: "A crisis timer reached Now, you defused one, or the story revealed a fresh threat.",
-    fires: "Starts a crisis timer — always keep at least one running",
+    when: "A danger struck, you stopped one, or the story showed a new one.",
+    fires: "nothing yet. It starts a new danger coming closer",
     steps: ["startCrisis"], timers: [] },
 ];
 
-const TIMER_NAMES = { crisis: "crisis timer", objective: "objective", ally: "ally group", encounter: "encounter timer" };
+const ASK_FIRST = { crisis: "a new danger", objective: "a goal", ally: "friends fighting beside you", encounter: "hidden enemies" };
 const timerRunning = (state, kind) => ({
   crisis: state.timers.length > 0,
   objective: state.objectives.some((o) => o.status !== "reached"),
@@ -617,13 +642,20 @@ async function whatHappened(state, mount, preset = null) {
   const pick = preset || await chooseModal("What did your hero just do?", MOVES.map((m) => {
     const missing = missingFor(state, m);
     return { label: m.label, value: m.key,
-      hint: `${m.when}  →  ${m.fires}${missing.length ? `  ·  No ${missing.map((k) => TIMER_NAMES[k]).join(" or ")} running — you'll be asked whether to start one` : ""}` };
+      hint: `${m.when} The app rolls: ${m.fires}.${missing.length ? ` It asks first about ${missing.map((k) => ASK_FIRST[k]).join(" and ")}.` : ""}` };
   }));
   if (!pick) return;
   const move = MOVES.find((m) => m.key === pick);
   if (move.steps[0] === "startObjective") { await addObjective(state, mount); return; }
   if (move.steps[0] === "startCrisis") { await addTimer(state, mount); return; }
+  // Plain sentences first, the dice behind them in small print underneath, and at the foot only the
+  // checks that were really rolled.
   const report = el("div", {});
+  const small = el("div", { class: "fine-print" });
+  const say = (text, cls = "lede") => put(report, el("p", { class: cls, text }));
+  const rolledList = [];
+  let struck = null;
+  if (pick === "fight" || state.fightOver) { state.fightOver = false; save(state); }
   let acted = false;
   let allyDamage = 0;
 
@@ -642,43 +674,46 @@ async function whatHappened(state, mount, preset = null) {
       if (!state.encounter) continue;                       // no exploration scene running
       const r = rollEncounter(state);
       acted = true;
-      put(report, el("h4", { class: "section", text: "Encounter check" }), diceRow(r.faces),
-        el("p", { text: `${r.dice} enemy dice → enemy presence ${r.presence.name}.` }));
-      if (r.evidence) put(report, el("p", { class: "muted small", text: r.evidence.text }));
+      rolledList.push("hidden enemies");
+      say(r.plain);
+      if (r.evidence) put(report, el("p", { class: "small", text: r.evidence.text }));
       if (r.behaviour) {
-        put(report, el("p", { class: "warn" }, el("strong", { text: `Encounter! ${r.behaviour.name}. ` }), r.behaviour.effect),
+        put(report, el("p", { class: "small", text: `${r.behaviour.name}. ${r.behaviour.effect}` }),
           el("p", { class: "small", text: `${r.threat.name} — ${r.threat.examples}` }),
-          el("p", { class: "small", text: "The Encounter timer panel now shows the next step." }));
+          el("p", { class: "small", text: "Press OK, then “Deal with what's out there”." }));
       }
+      put(small, el("h4", { class: "section", text: "Encounter check" }), diceRow(r.faces), fine(`${plural(r.dice, "enemy die", "enemy dice")}, ${plural(r.sixes, "six", "sixes")} · now ${r.presence.name}`));
     } else if (step === "timers" || step === "timers+") {
       if (!state.timers.length) {
-        put(report, el("h4", { class: "section", text: "Crisis timers" }),
-          el("p", { class: "warn small", text: "None running. Start one — the chapter says always keep at least one going." }));
+        say("No danger is counting down right now.", "small");
         continue;
       }
       acted = true;
+      rolledList.push("the danger's clock");
       state.lastTimerLines = [];
       const pace = step === "timers+" ? 1 : 0;
       const rolled = [...state.timers].map((t) => rollTimer(state, t, pace));
-      put(report, el("h4", { class: "section", text: `Crisis timers${pace ? " (+1 die — that took time)" : ""}` }),
-        ...rolled.map((x) => botRead(el("p", { text: x.line }), "timer-roll", x.reading)));
+      struck = rolled.find((x) => x.fired) || struck;
+      for (const x of rolled) say(x.plain);
+      put(small, el("h4", { class: "section", text: `Crisis timers${pace ? " (+1 die — that took time)" : ""}` }),
+        ...rolled.map((x) => botRead(el("div", {}, diceRow(x.faces), fine(x.fine)), "timer-roll", x.reading)));
     } else if (step === "objective") {
       if (!state.objectives.length) {
-        put(report, el("h4", { class: "section", text: "Objectives" }),
-          el("p", { class: "muted small", text: "None set. Objectives are where solo karma comes from — set one." }));
+        say("Your hero has no goal yet. Set one: reaching it is how they earn karma.", "small");
         continue;
       }
       const live = state.objectives.filter((o) => o.status !== "reached");
-      if (!live.length) { put(report, el("p", { class: "good small", text: "Your objective is already reached — claim its karma." })); continue; }
+      if (!live.length) { put(report, el("p", { class: "good small", text: "Your goal is already reached. Press “Claim the karma”." })); continue; }
       const which = live.length === 1 ? live[0].id
-        : await chooseModal("Which objective moved?", live.map((o) => ({ label: o.name, hint: S.OBJECTIVE_TIMER.ladder.find((l) => l.key === o.status).name, value: o.id })));
+        : await chooseModal("Which goal moved?", live.map((o) => ({ label: o.name, hint: S.OBJECTIVE_TIMER.ladder.find((l) => l.key === o.status).name, value: o.id })));
       const obj = live.find((o) => o.id === which);
       if (!obj) continue;
       const r = rollObjective(state, obj);
       acted = true;
-      put(report, el("h4", { class: "section", text: `Objective — ${obj.name}` }), diceRow(r.faces),
-        r.penalty ? el("p", { class: "warn small", text: `${r.phase.name}: ${r.penalty} progress dice.` }) : null,
-        botRead(el("p", { text: r.message }), "objective-roll", r.reading));
+      rolledList.push("your goal");
+      say(r.message);
+      put(small, el("h4", { class: "section", text: `Goal (objective): ${asName(obj.name)}` }),
+        botRead(el("div", {}, diceRow(r.faces), fine(r.fine)), "objective-roll", r.reading));
     } else if (step === "ally") {
       const live = state.allies.filter((a) => a.status !== "alone");
       if (!live.length) {
@@ -703,20 +738,25 @@ async function whatHappened(state, mount, preset = null) {
       const r = rollAlly(state, ally, Number(bonus), fight === true);
       allyDamage += r.damage;
       acted = true;
-      put(report, el("h4", { class: "section", text: `Allies — ${ally.name}` }), diceRow(r.faces), el("p", { text: r.text }));
+      rolledList.push("your allies");
+      say(`${ally.name.split(" — ")[0]}: ${r.text}`);
+      put(small, el("h4", { class: "section", text: "Ally check" }), diceRow(r.faces));
     } else if (step === "event") {
-      const r = rollEventCheck(state);
+      // After a move, a check that finds nothing is not the news; the move is (`minor`).
+      const r = rollEventCheck(state, { minor: true });
       acted = true;
-      put(report, el("h4", { class: "section", text: `Event check — ${r.value}` }), botRead(el("p", { text: r.entry.text }), "event-check", r.reading),
-        r.extra ? el("p", { class: "lede", text: r.extra }) : null,
-        r.rolls ? el("p", { class: "muted small", text: r.rolls }) : null);
+      rolledList.push("whether anything new happens (event check)");
+      say(r.plain);
+      put(small, el("h4", { class: "section", text: "Event check" }),
+        botRead(fine(`${r.value} on two dice. ${r.entry.text}`), "event-check", r.reading), r.rolls ? fine(r.rolls) : null);
     }
   }
 
   save(state);
-  modal({ title: move.label,
-    body: el("div", {}, report,
-      el("p", { class: "muted small", text: acted ? `Rolled: ${move.fires}.` : "Nothing was running that this affects." })),
+  if (struck) put(report, el("p", { text: "It is not the end. You decide what it does, and the story goes on." }), ideaChips("strikes"));
+  if (acted) put(small, fine(`The app rolled for: ${rolledList.join(", ")}.`));
+  modal({ title: struck ? "The danger strikes!" : pick === "milestone" ? "Your goal" : pick === "fight" ? "While you were fighting" : "Meanwhile…",
+    body: el("div", {}, report, acted ? small : null),
     actions: allyDamageActions(allyDamage), beat: true })
     .promise.then((v) => { if (v === "apply") landAllyDamage(allyDamage); });
   renderSolo(mount);
@@ -831,6 +871,11 @@ export const soloActions = {
   resolve: (mount) => resolveCrisis(load(), mount),
   home: (mount) => headHome(load(), mount),
   stop: (mount) => stopForTonight(load(), mount),
+  goal: (mount) => addObjective(load(), mount, { guided: true }),
+  openSitting: (heroId) => openSitting(load(), heroId),
+  /** Something is still in the middle: a crisis on the board, or a hero who has not got home yet. */
+  unfinished: () => unfinished(load()),
+  resume: () => { const st = load(); st.closed = false; save(st); },
   oracle: (mount) => askBinary(load(), mount),
   claim: (mount) => { const st = load(); const o = st.objectives.find((x) => x.status === "reached"); return o ? completeObjective(st, o, mount) : null; },
   encounterWaiting: () => { const e = load().encounter; return !!(e && e.phase && e.phase !== "moving"); },
@@ -1215,7 +1260,9 @@ function crisesCard(state, mount) {
 /** Step 3 from the next-step card: one crisis engages directly, several ask which. */
 async function engageFromCard(state, mount) {
   const crises = state.crises || [];
-  if (!crises.length) { focusCard(state, mount, "solo-crises"); return; }
+  // Nothing waiting to be taken on: scrolling to an empty list looked like a dead button. Find out
+  // what comes next instead.
+  if (!crises.length) { doEventCheck(state, mount); return; }
   let pick = crises[0];
   if (crises.length > 1) {
     const id = await chooseModal("Which crisis do you take on?", crises.map((c) => ({
@@ -1228,44 +1275,28 @@ async function engageFromCard(state, mount) {
 }
 
 async function engageCrisis(state, crisis, mount) {
-  const start = await chooseProximity(state, "How close is it?");
-  if (!start) return;
   const name = crisis.parts?.headline || crisis.text;
+  const start = await chooseProximity(state, "How close is the danger?", asName(name));
+  if (!start) return;
   const detail = crisis.parts?.complication ? `Complication: ${crisis.parts.complication}` : null;
   state.timers.push({ id: uid("timer"), name, proximity: start, crisisId: crisis.id, detail });
   state.crises = state.crises.filter((x) => x.id !== crisis.id);
-  logEvent(state, `Engaged: ${crisis.text} (timer starts ${start})`);
+  state.struck = false;
+  const rungName = S.CRISIS_TIMER.ladder.find((l) => l.key === start)?.name || start;
+  logEvent(state, `Your hero takes it on: ${asName(name)}.`, { tag: "engaged", fine: `How close it is (crisis timer): ${rungName}` });
   save(state);
-  showToast(`Crisis timer started at "${start}". Check it as time passes.`, { variant: "good" });
   renderSolo(mount);
   // Objectives are the whole of solo karma (§3.20), and nothing asked for one — a first session
   // could be played start to finish and end with nothing earned. Ask once, at the natural moment.
   if (!(state.objectives || []).length) {
-    const yes = await confirmModal("What is your hero trying to achieve in this crisis? An objective is how solo play pays karma — a session without one earns nothing.",
-      { title: "Set an objective?", confirmLabel: "Set an objective", cancelLabel: "Not now" });
-    if (yes) await addObjective(state, mount);
+    // One question, not a question about a question; "Not now" declines. Who else is there is asked
+    // by the first move that needs to know (offerMissingTimer), not up front.
+    await addObjective(state, mount, { guided: true });
   }
-  await askWhoElse(state, mount);
 }
 
 /** Live ally groups (anyone left to roll for). */
 const liveAllies = (state) => (state.allies || []).filter((a) => a.status !== "alone");
-
-/**
- * The ally and encounter timers each have a Ch.9 trigger a first-timer cannot be expected to know:
- * allies when a GROUP is helping or at risk, the encounter timer when enemies may be hiding in a
- * place you are exploring. Ask once, when a crisis is engaged — "just me" costs one tap.
- */
-async function askWhoElse(state, mount) {
-  if (liveAllies(state).length || state.encounter) return;
-  const pick = await chooseModal("Who else is in this?", [
-    { label: "Just me", hint: "No group with you, and no hidden enemies to hunt for. Neither timer is needed.", value: "none" },
-    { label: "A group is helping or at risk", hint: "Police, soldiers, bystanders, hostages → an ally timer tracks how they hold up", value: "allies" },
-    { label: "Enemies could be hiding here and I don't know where", hint: "You are exploring or evading in a place → an encounter timer tracks how close they get", value: "encounter" },
-  ]);
-  if (pick === "allies") await addAllies(state, mount);
-  else if (pick === "encounter") await startEncounter(state, mount);
-}
 
 /**
  * A move that only matters to a timer that is not running asks one question first, so the player
@@ -1279,9 +1310,9 @@ async function offerMissingTimer(state, mount, kind) {
   if (kind === "crisis" || kind === "objective") {
     if (timerRunning(state, kind)) return;
     const crisis = kind === "crisis";
-    const pick = await chooseModal(crisis ? "No crisis timer is running — start one now?" : "No objective is set — set one now?", [
-      { label: crisis ? "Yes — start a crisis timer" : "Yes — set an objective",
-        hint: crisis ? "Ch.9: always keep at least one running; it is the clock that makes the danger move" : "It is where solo karma comes from", value: "yes" },
+    const pick = await chooseModal(crisis ? "Nothing dangerous is on its way. Start a new danger?" : "Your hero has no goal yet. Set one?", [
+      { label: crisis ? "Yes — start a new danger" : "Yes — set a goal",
+        hint: crisis ? "The rules say to always keep one on its way" : "Reaching it is how your hero earns karma", value: "yes" },
       { label: "Not now", value: "no" },
     ]);
     if (pick === "yes") await (crisis ? addTimer(state, mount) : addObjective(state, mount));
@@ -1290,9 +1321,9 @@ async function offerMissingTimer(state, mount, kind) {
   const isAlly = kind === "ally";
   if (isAlly ? (liveAllies(state).length || state.skipAllyPrompt) : (state.encounter || state.skipEncounterPrompt)) return;
   const pick = await chooseModal(isAlly ? "Is a group fighting or in danger alongside you?" : "Could enemies be around here that you haven't found yet?", [
-    { label: isAlly ? "Yes — add the group" : "Yes — start an encounter timer",
-      hint: isAlly ? "Their own dice show how they hold up" : "It checks for them each time you move or linger", value: "yes" },
-    { label: "No", hint: isAlly ? "Just me" : "Ordinary travel needs no encounter timer", value: "no" },
+    { label: isAlly ? "Yes — add the group" : "Yes — enemies could be hiding here",
+      hint: isAlly ? "Their own dice show how they hold up" : "The app checks for them each time you move or wait", value: "yes" },
+    { label: "No", hint: isAlly ? "Just me. Not sure? Pick this" : "Not sure? Pick this", value: "no" },
     { label: "No — stop asking this crisis", value: "never" },
   ]);
   if (pick === "never") { state[isAlly ? "skipAllyPrompt" : "skipEncounterPrompt"] = true; save(state); }
@@ -1305,8 +1336,8 @@ async function offerMissingTimer(state, mount, kind) {
 async function socialScene(state, mount) {
   const hero = Store.activeCharacter();
   const span = await chooseModal("How long is the scene?", [
-    { label: "A brief scene", hint: "Resolve restored equal to your PRESENCE", value: "brief" },
-    { label: "Combined with a few hours' rest", hint: "All Resolve and all Health", value: "long" },
+    { label: "A brief scene", hint: "Some Resolve comes back (as much as your PRESENCE). Resolve is your hero's staying power", value: "brief" },
+    { label: "Combined with a few hours' rest", hint: "All Resolve and all Health come back", value: "long" },
   ]);
   if (!span) return;
   let restored = 0;
@@ -1326,22 +1357,23 @@ async function socialScene(state, mount) {
     }, { id: hero.id });
   }
   state.awaitingSocial = false;
-  logEvent(state, `Social scene${restored ? ` — Resolve +${restored}` : ""}${healed ? `, Health +${healed}` : ""}`);
+  const back = [healed ? `${healed} Health` : null, restored ? `${restored} Resolve` : null].filter(Boolean).join(" and ");
+  logEvent(state, back ? `A quiet moment. Your hero gets back ${back}.` : "A quiet moment. Your hero was already rested.", { tag: "social" });
   save(state);
   const hook = el("p", { class: "lede" });
-  modal({ title: "Social scene",
+  modal({ title: "A quiet scene", beat: true,
     body: el("div", {},
-      hero ? el("p", { class: "good", text: span === "long"
-        ? `A few hours' rest: Resolve +${restored}, Health +${healed}.`
-        : `Resolve restored equal to your PRESENCE: +${restored}.` })
+      hero ? el("p", { class: "good", text: back ? `Your hero gets back ${back}.` : "Your hero is already fully rested." })
         : el("p", { class: "warn small", text: "No active hero — no Resolve restored." }),
-      ...S.SOLO_SETUP.socialScenes.map((t) => el("p", { class: "small", text: t })),
+      el("p", { text: "Now a short, quiet scene: who is your hero with, and what do they talk about? Imagine it, tap a line, or write your own in the story after Done." }),
+      ideaChips("social", { lead: "Tap one to use it:" }),
+      el("details", {}, el("summary", { text: "More about these scenes" }), ...S.SOLO_SETUP.socialScenes.map((t) => el("p", { class: "small", text: t }))),
       el("button", { class: "btn ghost", onclick: () => {
         const r = R.rollNamedTable(D.GM_TABLES.socialHooks);
-        hook.textContent = `Hook (${r.value}): ${r.entry.text}`;
-        logEvent(state, `Social hook: ${r.entry.text}`);
+        hook.textContent = r.entry.text;
+        logEvent(state, r.entry.text, { tag: "social", fine: `Social hook, rolled ${r.value}` });
         save(state);
-      } }, "Roll a social hook"),
+      } }, "Give me an idea for the scene (social hook)"),
       hook),
     actions: [{ label: "Done", variant: "primary" }] });
   renderSolo(mount);
@@ -1349,20 +1381,23 @@ async function socialScene(state, mount) {
 
 /** Step 6: close the crisis out. Confirmation summary + one-step undo. */
 async function resolveCrisis(state, mount) {
+  const owed = (state.objectives || []).filter((o) => o.status === "reached");
   const lines = [
-    "Clear the crisis alert.",
-    `Drop ${(state.crises || []).length} pending crisis/crises.`,
-    `Stop ${state.timers.length} running timer(s).`,
-    `Reset the crisis level from ${state.crisisLevel} to 0.`,
-    state.encounter ? "Clear the encounter timer." : null,
-    "Prompt a social scene (step 5), then a new alert (step 1).",
+    "The danger and its clock are cleared.",
+    (state.crises || []).length ? `${plural(state.crises.length, "other danger")} you did not take on ${state.crises.length === 1 ? "is" : "are"} dropped.` : null,
+    `The crisis level goes back to 0 (it is ${state.crisisLevel} now).`,
+    state.encounter ? "Nobody is hiding near you any more." : null,
+    "Next comes a quiet scene to recover, then home.",
   ].filter(Boolean);
-  const ok = await modal({ title: "Resolve crisis",
+  const goal = owed.length ? null : (state.objectives || []).find((o) => o.status !== "reached");
+  const ok = await modal({ title: "Close the crisis?",
     body: el("div", {},
-      el("p", { class: "muted", text: "All of the steps below happen at once. You can undo them in one step." }),
+      el("p", { class: "lede", text: "Do this when, in your story, the danger has been dealt with. You decide when that is." }),
       el("ul", {}, ...lines.map((t) => el("li", { text: t }))),
-      el("p", { class: "muted small", text: "Objectives and allies are left alone — claim any objective karma first." })),
-    actions: [{ label: "Cancel", value: false, variant: "ghost" }, { label: "Resolve", value: true, variant: "primary" }] }).promise;
+      owed.length ? el("p", { class: "good", text: "You reached a goal: its karma is paid when you head home, or press “Claim the karma” in the story." })
+        : goal ? el("p", { class: "warn", text: `You have not reached your goal yet (${asName(goal.name)}), so it pays no karma this time. Pick “Not yet” to keep going for it.` }) : null,
+      el("p", { class: "muted small", text: "Your goals and allies stay as they are. You can undo this straight after." })),
+    actions: [{ label: "Not yet", value: false, variant: "ghost" }, { label: "Close the crisis", value: true, variant: "primary" }] }).promise;
   if (!ok) return;
   snapshot(state, "Resolve crisis");
   state.resolved = (state.resolved || 0) + 1;
@@ -1375,10 +1410,12 @@ async function resolveCrisis(state, mount) {
   state.encounter = null;
   state.crisisLevel = 0;
   state.eventChecks = 0;
+  state.struck = false;
+  state.fightOver = false;
   state.awaitingSocial = true;
-  logEvent(state, "Crisis resolved — play a social scene, then generate a new alert.");
+  logEvent(state, "The danger is dealt with. The crisis is over.", { tag: "closedCrisis" });
   save(state);
-  showToast("Crisis resolved. Social scene next.", { variant: "good", timeout: 8000,
+  showToast("The crisis is over. Next: a quiet scene to recover.", { variant: "good", timeout: 8000,
     action: { label: "Undo", onClick: () => undoSolo(mount) } });
   renderSolo(mount);
 }
@@ -1413,7 +1450,7 @@ function joltCrisisEvent(state, mount) {
   state.crisisLevel = clamp(state.crisisLevel + 1, 0, 10);
   const ev = rollCrisisEvent(state);
   addCrisis(state, ev.text, "event", { kind: ev.focus, headline: ev.detail });
-  logEvent(state, `Crisis event (${ev.focusRoll}/${ev.detailRoll}): ${ev.text}`);
+  logEvent(state, `A new problem: ${ev.detail}`, { tag: "worse", fine: `Crisis event (${ev.focus}), rolled ${ev.focusRoll} and ${ev.detailRoll}` });
   setOracle(state, "Crisis event", ev.text,
     `Focus D66 ${ev.focusRoll} · detail 2D6 + crisis level = ${ev.detailRoll} (${ev.band.label}). Crisis level is now ${state.crisisLevel}. Added to Crises.`);
   save(state);
@@ -1435,7 +1472,7 @@ function joltCrisisEvent(state, mount) {
  */
 function rollOpportunityEvent(state, mount) {
   const opp = rollOpportunity();
-  logEvent(state, `Opportunity (${opp.value}): ${opp.text}`);
+  logEvent(state, `Some luck: ${opp.text}`, { tag: "lucky", fine: `Opportunity, rolled ${opp.value}` });
   setOracle(state, "Opportunity", opp.text,
     `D66 ${opp.value}. Keep these rare; one may count as a milestone that triggers an objective check.`);
   save(state);
@@ -1450,7 +1487,7 @@ function rollOpportunityEvent(state, mount) {
 
 /* ---------------------------------------------------------------- FATE tools */
 
-export function rollEventCheck(state) {
+export function rollEventCheck(state, { minor = false } = {}) {
   state.eventChecks = (state.eventChecks || 0) + 1;
   const levelBefore = state.crisisLevel || 0;
   const crisesBefore = (state.crises || []).length;
@@ -1458,42 +1495,55 @@ export function rollEventCheck(state) {
   const entry = tableLookup(S.EVENT_CHECK.entries, value);
   let extra = "";
   let rolls = "";
+  // What happened, said plainly; the numbers go in the small print.
+  let plain = "All quiet: nothing new happens.";
+  let tag = "quiet";
   if (value === 2) {
     state.crisisLevel = clamp(state.crisisLevel + 2, 0, 10);
     const a = rollCrisisEvent(state), b = rollCrisisEvent(state);
     addCrisis(state, a.text, "event", { kind: a.focus, headline: a.detail });
     addCrisis(state, b.text, "event", { kind: b.focus, headline: b.detail });
     extra = `${a.text} / ${b.text}`;
+    plain = `Two new problems! ${a.detail} And: ${b.detail}`;
+    tag = "worse";
     rolls = `Focus ${a.focusRoll}/${b.focusRoll} · detail ${a.detailRoll}/${b.detailRoll}`;
   } else if (value <= 4) {
     state.crisisLevel = clamp(state.crisisLevel + 1, 0, 10);
     const one = rollCrisisEvent(state);
     addCrisis(state, one.text, "event", { kind: one.focus, headline: one.detail });
     extra = one.text;
+    plain = `A new problem: ${one.detail}`;
+    tag = "worse";
     rolls = `Focus D66 ${one.focusRoll} · detail 2D6 + crisis level = ${one.detailRoll} (${one.band.label})`;
   } else if (value >= 11) {
     const opp = rollOpportunity();
     extra = `Opportunity: ${opp.text}`;
+    plain = `Some luck: ${opp.text}`;
+    tag = "lucky";
     rolls = `Opportunity D66 ${opp.value}. These should stay rare, and may count as a milestone for an objective check.`;
   }
-  logEvent(state, `Event check ${value}: ${entry.text}${extra ? ` — ${extra}` : ""}`);
+  logEvent(state, plain, { tag, minor: minor && tag === "quiet", fine: `Event check: rolled ${value}. ${entry.text}${rolls ? ` ${rolls}` : ""}` });
   setOracle(state, `Event check ${value}`, extra || entry.text, rolls || entry.text);
   const reading = { value, levelbefore: levelBefore, levelafter: state.crisisLevel, events: (state.crises || []).length - crisesBefore, opportunity: value >= 11 ? 1 : 0 };
-  return { value, entry, extra, rolls, reading };
+  return { value, entry, extra, rolls, reading, plain, tag };
 }
 
 function doEventCheck(state, mount) {
-  offSequence(state, 1, "an event check");
   const r = rollEventCheck(state);
   save(state);
-  const checkBody = el("div", {}, botRead(el("p", { text: r.entry.text }), "event-check", r.reading), r.extra ? el("p", { class: "lede", text: r.extra }) : null,
-    r.rolls ? el("p", { class: "muted small", text: r.rolls }) : null,
-    r.value <= 4 ? el("p", { class: "muted small", text: "Added to Crises — engage it there to start a timer, or leave it pending." }) : null);
+  const waiting = (state.crises || []).length && !(state.timers || []).length;
+  const meaning = r.value <= 4 ? `Things are getting worse: the crisis level is now ${state.crisisLevel} of 10.`
+    : r.value >= 11 ? "Something good for once. Use it in your story however you like."
+      : waiting ? "The trouble is no worse. Now your hero steps in."
+        : state.struck ? "Nothing else is coming. Keep playing, or close the crisis if the danger is dealt with." : "Carry on with what your hero is doing.";
+  const checkBody = el("div", {}, el("p", { class: "lede", text: r.plain }), el("p", { text: meaning }),
+    r.tag === "quiet" ? null : ideaChips(r.tag),
+    botRead(fine(`Event check: ${r.value} on two dice. ${r.entry.text}`), "event-check", r.reading), r.rolls ? fine(r.rolls) : null);
   if (r.value <= 4) sfx(checkBody, "BOOM!", "krak");
-  modal({ title: `Event check — ${r.value}`, beat: true,
+  modal({ title: r.value <= 4 ? "It gets worse" : r.value >= 11 ? "Good news" : "All quiet", beat: true,
     body: checkBody,
     // With nothing engaged yet, the next step is choosing a crisis: offer it here.
-    actions: (state.crises || []).length && !(state.timers || []).length
+    actions: waiting
       ? [{ label: "Later", value: false, variant: "ghost" }, { label: "Take on a crisis", value: true, variant: "primary" }]
       : [{ label: "OK", variant: "primary" }] })
     .promise.then((go) => { if (go === true) engageFromCard(load(), mount); });
@@ -1521,7 +1571,7 @@ function binaryRoll(odds = "even") {
 }
 
 async function askBinary(state, mount) {
-  const question = await promptModal("What are you asking?", { title: "Yes / no question" });
+  const question = await promptModal("Ask anything you would like to know about the story. The dice answer yes or no.", { title: "Yes / no question", placeholder: "Is anyone still inside?" });
   if (question === null) return;
   const odds = await chooseModal("How likely is a yes?", [
     { label: "Even odds", value: "even" },
@@ -1530,7 +1580,7 @@ async function askBinary(state, mount) {
   ]);
   if (!odds) return;
   const { value, entry } = binaryRoll(odds);
-  logEvent(state, `${question} → ${entry.text}`);
+  logEvent(state, `${question || "Yes or no?"} ${entry.text}`, { tag: "oracle", fine: `The app rolled ${value} for a yes / no answer` });
   setOracle(state, "Yes / no", `${question} — ${entry.text}`, `D6 ${value}${odds === "even" ? "" : `, ${odds === "yes" ? "keeping the highest of 2D6" : "keeping the lowest of 2D6"}`}.`);
   save(state);
   modal({ title: entry.text,
@@ -1547,7 +1597,7 @@ async function askComplex(state, mount) {
   const dirRoll = d66(), subRoll = d66();
   const dir = S.COMPLEX_ENGINE.directives[dirRoll];
   const sub = S.COMPLEX_ENGINE.subjects[subRoll];
-  logEvent(state, `${question} → ${dir} ${sub}`);
+  logEvent(state, `${question || "What happens?"} The answer: ${dir} ${sub}.`, { tag: "oracle", fine: `Complex answer, rolled ${dirRoll} and ${subRoll}` });
   setOracle(state, "Complex answer", `${question} — ${dir} ${sub}`, `Directive ${dirRoll} · Subject ${subRoll}.`);
   save(state);
   modal({ title: "Complex Response Engine",
@@ -1560,7 +1610,6 @@ async function askComplex(state, mount) {
 }
 
 async function generateAlert(state, mount) {
-  offSequence(state, 0, "a new alert");
   const hero = Store.activeCharacter();
   const rankKey = hero?.identity?.rank || "global";
   const sources = S.SOLO_SETUP.alertsByRank[rankKey] || S.SOLO_SETUP.alertsByRank.global;
@@ -1574,7 +1623,7 @@ async function generateAlert(state, mount) {
   ];
   const hintFor = (s) => (SOURCE_HINT.find(([re]) => re.test(s)) || [null, ""])[1];
   let pick = await chooseModal("Where does the alert come from?", [
-    { label: "Pick for me", hint: "Not sure? Let the dice choose one of these", value: "__any", icon: "die" },
+    { label: "Pick for me", hint: "Not sure? Pick this: the dice choose", value: "__any", icon: "die" },
     ...sources.map((s) => ({ label: s, hint: hintFor(s), value: s }))]);
   if (pick === "__any") pick = pickOne(sources);
   if (!pick) return;
@@ -1605,6 +1654,8 @@ async function generateAlert(state, mount) {
   state.alertParts = parts;
   state.crisisLevel = 0;
   state.eventChecks = 0;
+  state.struck = false;
+  state.fightOver = false;
   state.awaitingSocial = false;
   state.crises = [];
   state.skipAllyPrompt = false;
@@ -1616,20 +1667,20 @@ async function generateAlert(state, mount) {
   // The board is one per app, not one per hero: record whose crisis this is, so another hero (or a
   // fresh start) is told it was left over rather than handed it as if they had rolled it.
   state.heroId = Store.activeCharacter()?.id || null;
-  logEvent(state, `New crisis alert: ${text}`);
+  logEvent(state, [asName(parts.headline) + ".", parts.where ? `Where: ${asName(parts.where)}.` : null, parts.complication ? `To make it harder: ${parts.complication}` : null].filter(Boolean).join(" "), { tag: "alert", fine: `Crisis alert — ${parts.kind}` });
   state.closed = false;
   save(state);
   renderSolo(mount);
   modal({ title: "Crisis alert", beat: true,
     body: el("div", {},
       crisisBody({ parts }),
-      el("p", { class: "muted small", text: S.SOLO_SETUP.alertNote }),
-      el("p", { class: "small", text: "Next: make an event check, then engage this crisis to start a timer." }),
-      el("h4", { class: "section", text: "Where is it?" }),
-      el("p", { class: "muted small", text: "Roll a location engine if you need the place itself described." }),
-      el("div", { class: "chiprow" }, ...Object.keys(S.LOCATION_ENGINES).map((k) =>
-        el("button", { class: "chip", onclick: () => describePlace(state, mount, k) },
-          S.LOCATION_ENGINES[k].name.replace(" Engine", ""))))),
+      el("p", { text: "This is tonight's trouble. Next, see whether it gets any worse before your hero gets there." }),
+      el("details", {}, el("summary", { text: "Want to know more about the place?" }),
+        el("p", { class: "muted small", text: "Optional. Tap one and the app describes it." }),
+        el("div", { class: "chiprow" }, ...Object.keys(S.LOCATION_ENGINES).map((k) =>
+          el("button", { class: "chip", onclick: () => describePlace(state, mount, k) },
+            S.LOCATION_ENGINES[k].name.replace(" Engine", "")))),
+        el("p", { class: "muted small", text: S.SOLO_SETUP.alertNote }))),
     // The next step is the event check; hand it over rather than describe it.
     actions: [{ label: "Later", value: false, variant: "ghost" }, { label: "Make the event check", value: true, variant: "primary" }] })
     .promise.then((go) => { if (go) doEventCheck(load(), mount); });
@@ -1666,7 +1717,7 @@ const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 function timersCard(state, mount) {
   const card = el("div", { class: "timer-group" }, el("h4", { class: "group-head", text: "Crisis timers" }),
     helpPanel(["A crisis timer counts down to something bad happening. Check it whenever time passes in the fiction.", "Each 6 rolled moves it closer. When it reaches 'now' the event fires, the crisis level rises by 1, and the timer is removed.", "Keep at least one running at all times — that is what drives solo play forward without a GM."]),
-    el("p", { class: "trigger", text: "Check when: time passes — between scenes, on a delay, changing location, or lingering somewhere." }),
+    el("p", { class: "trigger", text: "The danger, coming closer. The big cards in the story roll this for you whenever time passes: between scenes, on a delay, changing location, or lingering somewhere. Check rolls it by hand." }),
     el("p", { class: "muted small", text: S.CRISIS_TIMER.sourceGap ? "Proximity labels follow the surrounding rules text; the supplied table was partly truncated." : "" }));
   for (const t of state.timers) {
     const ladder = S.CRISIS_TIMER.ladder;
@@ -1682,7 +1733,7 @@ function timersCard(state, mount) {
         : `${count(left, "step")} from happening. Every 6 you roll moves it one step closer.`,
       note: t.detail || null,
       actions: [
-        el("button", { class: "btn tiny primary", onclick: () => checkTimer(state, t, mount) }, "Check"),
+        el("button", { class: "btn tiny", onclick: () => checkTimer(state, t, mount) }, "Check"),
         el("button", { class: "btn tiny ghost", onclick: () => discard(state, mount, "Timer stopped.", () => { state.timers = state.timers.filter((x) => x.id !== t.id); logEvent(state, `Timer stopped: ${t.name}`); }) }, "Stop"),
       ],
     }));
@@ -1690,7 +1741,7 @@ function timersCard(state, mount) {
   if (!state.timers.length) put(card, el("p", { class: "warn small", text: "No timer running. Always keep at least one." }));
   const mode = S.MOVEMENT_MODES.find((m) => m.key === state.mode) || S.MOVEMENT_MODES[0];
   put(card, el("p", { class: "muted small", text: mode.crisis === 0
-    ? `Moving ${mode.name.replace(" (default)", "").toLowerCase()}: these checks roll as printed.`
+    ? "Your hero is moving at a normal pace, so the dice stay as they are."
     : `Moving ${mode.name.toLowerCase()} adds ${mode.crisis > 0 ? "+1 die to" : "-1 die from"} every check here.` }));
   const row = el("div", { class: "row-actions" });
   if (state.timers.length > 1) row.append(el("button", { class: "btn", onclick: () => checkAllTimers(state, mount) }, "Time passes — check every timer"));
@@ -1712,21 +1763,22 @@ export function rollStartProximity(state) {
   return { value, phase, key: (hit || rows[rows.length - 1]).key };
 }
 
-async function chooseProximity(state, title) {
-  const phase = phaseFor(state.crisisLevel);
+/** The ladder's own words, with how much time each one means. */
+const HOW_LONG = { remote: "Plenty of time", distant: "A long way off", approaching: "On its way", soon: "Here before long", looming: "Close now", imminent: "Nearly here" };
+
+async function chooseProximity(state, title, what = "") {
   // Every rung except "now" — a timer that starts at now has already happened.
   const options = S.CRISIS_TIMER.ladder.slice(0, -1).map((l) => ({
-    label: l.name, hint: `${l.dice} threat dice`, value: l.key }));
+    label: l.name, hint: HOW_LONG[l.key], value: l.key }));
   // A first-timer has no basis for picking a rung, so the roll — the book's own answer to
   // "unsure" — comes first.
-  options.unshift({ label: `Unsure — roll 2D6 for it`, hint: `Reads the ${phase.name.toLowerCase()} column of the proximity table`, value: "__roll", icon: "die" });
-  const pick = await chooseModal(title, options);
+  options.unshift({ label: "Pick for me", hint: "Not sure? Pick this: the dice choose", value: "__roll", icon: "die" });
+  const pick = await chooseModal(title, options, { note: `${what ? `The danger: ${what}. ` : ""}How long before it strikes?` });
   if (!pick) return null;
   if (pick !== "__roll") return pick;
   const rolled = rollStartProximity(state);
   const rung = S.CRISIS_TIMER.ladder.find((l) => l.key === rolled.key);
-  showToast(`2D6 → ${rolled.value} on the ${phase.name.toLowerCase()} column: ${rung.name} (${rung.dice} threat dice).`,
-    { variant: "good", timeout: 6000 });
+  showToast(`The dice say: ${rung.name}. ${HOW_LONG[rung.key]}.`, { variant: "good", timeout: 6000 });
   return rolled.key;
 }
 
@@ -1737,20 +1789,20 @@ function timerSeed(state) {
 }
 
 async function addTimer(state, mount) {
-  let name = await promptModal("What will this timer trigger? Leave blank for 'bad thing happens'.", {
-    title: "New crisis timer",
+  let name = await promptModal("What bad thing is on its way? Leave it blank to find out when it happens.", {
+    title: "A new danger",
     hints: [
-      "Decide what happens when it runs out. If you have nothing specific in mind, leave it blank — your hero just has a sense of impending doom and you find out together.",
-      "For inspiration, roll the Complex Response Engine, or take a result from the rightmost column of the Crisis Event Engine.",
+      "If you have nothing in mind, leave it blank: your hero just feels that something is coming.",
     ],
-    suggest: { label: "Roll an engine for it", fn: () => timerSeed(state) },
+    suggest: { label: "Stuck? Suggest one", fn: () => timerSeed(state) },
   });
   if (name === null) return;
   if (!name.trim()) name = `Bad thing happens (${complexPhrase()})`;
-  const start = await chooseProximity(state, "How close is it?");
+  const start = await chooseProximity(state, "How close is the danger?", asName(name));
   if (!start) return;
   state.timers.push({ id: uid("timer"), name, proximity: start });
-  logEvent(state, `Timer started: ${name} (${start})`);
+  state.struck = false;
+  logEvent(state, `A new danger is on its way: ${asName(name)}.`, { tag: "clockCloser", fine: `How close it is (crisis timer): ${S.CRISIS_TIMER.ladder.find((l) => l.key === start)?.name || start}` });
   save(state);
   renderSolo(mount);
 }
@@ -1791,17 +1843,26 @@ export function rollTimer(state, timer, pace = 0) {
   const next = Math.min(ladder.length - 1, idx + sixes);
   timer.proximity = ladder[next].key;
   let fired = false;
+  const what = asName(timer.name);
+  const left = ladder.length - 1 - next;
   if (ladder[next].key === "now") {
     fired = true;
+    // With no danger left counting down, play carries on from here rather than going back a step.
+    state.struck = true;
     state.crisisLevel = clamp(state.crisisLevel + 1, 0, 10);
     state.timers = state.timers.filter((t) => t.id !== timer.id);
   }
-  const line = `${timer.name}: ${dice} dice, ${sixes} sixes → ${ladder[next].name}${fired ? " — IT HAPPENS (crisis level +1)" : ""}`;
+  const away = `${plural(left, "step")} left before it strikes`;
+  const plain = fired ? `The danger strikes: ${what}!`
+    : sixes ? `The danger is ${sixes === 1 ? "one step" : `${sixes} steps`} closer: ${what}. ${away}.`
+      : `The danger is no closer: ${what}. ${away}.`;
+  const small = `${plural(dice, "die", "dice")}, ${sixes ? plural(sixes, "six", "sixes") : "no six"} · ${sixes ? `${rung.name} → ${ladder[next].name}` : `still ${rung.name}`}${fired ? ` · crisis level now ${state.crisisLevel}` : ""}`;
+  const line = `${plain} (${small})`;
   state.lastTimerLines = (state.lastTimerLines || []).concat(line).slice(-8);
-  logEvent(state, line);
+  logEvent(state, plain, { tag: fired ? "strikes" : sixes ? "clockCloser" : "clockStill", fine: small });
   const reading = { from: rung.key, to: ladder[next].key, dice, faces, sixes, pace, mode: mode.key, fired: fired ? 1 : 0,
     levelafter: state.crisisLevel, levelbefore: levelBefore };
-  return { faces, sixes, fired, name: ladder[next].name, dice, line, reading };
+  return { faces, sixes, fired, name: ladder[next].name, dice, line, reading, plain, fine: small };
 }
 
 async function checkTimer(state, timer, mount) {
@@ -1809,14 +1870,15 @@ async function checkTimer(state, timer, mount) {
   if (pace === null) return;
   state.lastTimerLines = [];
   const res = rollTimer(state, timer, Number(pace));
-  const { faces, sixes, fired } = res;
-  const dice = res.dice;
+  const { faces, fired } = res;
   save(state);
-  modal({ title: fired ? "The timer fires!" : "Timer check",
+  modal({ title: fired ? "The danger strikes!" : "Is the danger closer?",
     body: el("div", {},
       el("div", { class: "dice-row" }, ...faces.map((f) => el("span", { class: `die ${f === 6 ? "six" : f === 1 ? "one" : ""}`, text: String(f) }))),
-      botRead(el("p", { text: `${timer.name}: ${dice} dice → ${res.name}.` }), "timer-roll", res.reading),
-      fired ? el("p", { class: "bad", text: "Deal with the consequences, then start another timer — always keep one running. Crisis level +1." }) : null),
+      el("p", { class: "lede", text: res.plain }),
+      fired ? ideaChips("strikes") : null,
+      botRead(fine(res.fine), "timer-roll", res.reading),
+      fired ? el("p", { class: "small", text: "Deal with what it does, then start another danger: the rules say to always keep one on its way." }) : null),
     actions: [{ label: "OK", variant: "primary" }] });
   renderSolo(mount);
 }
@@ -1826,7 +1888,7 @@ async function checkTimer(state, timer, mount) {
 function objectivesCard(state, mount) {
   const card = el("div", { class: "timer-group" }, el("h4", { class: "group-head", text: "Objectives" }),
     helpPanel(["What your hero is trying to achieve. Objectives are how you earn karma in solo play, replacing the end-of-session questions.", "Roll Progress to advance along the ladder. 1s cancel 6s, and a net-negative result pushes the objective one step back.", "When it reaches the top of the ladder, claim the karma shown on the row."]),
-    el("p", { class: "trigger", text: "Check when: a milestone happens — something meaningful for or against the goal. Never on a clock." }));
+    el("p", { class: "trigger", text: "Your goals. Roll when a milestone happens: something meaningful for or against the goal. Never just because time passes." }));
   for (const o of state.objectives) {
     const ladder = S.OBJECTIVE_TIMER.ladder;
     const idx = Math.max(0, ladder.findIndex((l) => l.key === o.status));
@@ -1860,47 +1922,40 @@ function objectivesCard(state, mount) {
  * status, and expect distant objectives to progress slowly and pay more karma. Those lines are
  * surfaced in the dialog, because "what makes a good objective?" was otherwise unanswered.
  */
-async function addObjective(state, mount) {
-  const name = await promptModal("What is your hero trying to achieve?", {
-    title: "New objective",
+async function addObjective(state, mount, { guided = false } = {}) {
+  const crisisName = asName(state.alertParts?.headline);
+  const name = await promptModal("What does your hero want to achieve in this crisis?", {
+    title: "Set your hero's goal",
+    value: guided && crisisName ? `Stop it: ${crisisName}` : "",
+    multiline: guided,
+    cancelLabel: "Not now",
     placeholder: "Find out who armed them",
     hints: [
-      "Write one thing you are working towards across the whole crisis — not a single action. Anything you could resolve with one roll is a roll, not an objective.",
-      ...S.OBJECTIVE_TIMER.rules.slice(0, 1),
-      "It can also measure progress through a place when you are not using a map — 'reach the reactor core'.",
-      "Progress comes from milestones in the fiction: each time something meaningful happens for or against it, roll its progress dice.",
+      "Reaching the goal is how your hero earns karma: points that make them better later.",
+      "Pick one aim for the whole crisis. If a single roll could settle it, it is too small.",
+      "The rules call this an objective. You can change your mind and set another one later.",
     ],
     // The obvious objective is the crisis itself; offer that first, then the engine for ideas.
     suggest: { label: "Stuck? Suggest one", fn: (() => {
       let n = 0;
-      const crisis = state.alertParts?.headline;
-      return () => (n++ === 0 && crisis ? `Stop it: ${crisis.replace(/\.$/, "")}` : complexPhrase());
+      const own = [guided ? null : crisisName && `Stop it: ${crisisName}`, "Get everyone out safely", "Find out who is behind this"].filter(Boolean);
+      return () => (n < own.length ? own[n++] : complexPhrase());
     })() },
   });
   if (!name) return;
-  const status = await chooseModal("How far away is it?", S.OBJECTIVE_TIMER.ladder.slice(0, 4).map((l) => ({
+  const DISTANCE = { outOfReach: "Takes longest", farOff: "Takes a long time", manageable: "Not too long. A good first choice", near: "Quick" };
+  const status = await chooseModal("How hard is this goal to reach?", S.OBJECTIVE_TIMER.ladder.slice(0, 4).map((l) => ({
     label: l.name, value: l.key,
     // Fewer dice = slower, more karma. A first-timer needs a place to start, so one is marked.
-    hint: `${l.dice} progress dice · ${l.karma} karma${l.key === "manageable" ? " · a good first choice" : ""}` })));
+    hint: `${DISTANCE[l.key]} · pays ${l.karma} karma` })), { note: "The further away the goal, the longer it takes and the more karma it pays." });
   if (!status) return;
   const rung = S.OBJECTIVE_TIMER.ladder.find((l) => l.key === status);
   state.objectives.push({ id: uid("obj"), name, status, karma: rung.karma });
-  logEvent(state, `Objective set: ${name} (${rung.name})`);
+  logEvent(state, `Your hero's goal: ${asName(name)}.`, { tag: "goal", fine: `Objective: ${rung.name}, pays ${rung.karma} karma` });
   save(state);
   renderSolo(mount);
-  // Setting an objective is where players most often stall: nothing rolls, so it feels like a
-  // dead end. Say plainly what the next move is.
-  modal({ title: "Objective set",
-    body: el("div", {},
-      el("p", { class: "lede", text: `${name} — ${rung.name}, paying ${rung.karma} karma when you reach it.` }),
-      el("p", { text: "Nothing to roll yet. An objective only advances on a milestone — something that genuinely moved the goal, for or against. It is never on a clock." }),
-      el("h4", { class: "section", text: "So what now?" }),
-      el("p", { text: "Decide what your hero actually does next, then use \u201cSay what your hero just did\u201d. The app fires whatever that action triggers: an encounter check if you are exploring, crisis timers as time passes, an objective check when you hit a milestone." }),
-      el("p", { class: "muted small", text: "You only need an encounter timer if that action means moving through or searching somewhere a fight could break out. The Encounter panel has a \u201cDo I need one right now?\u201d check if you are unsure." })),
-    actions: [
-      { label: "Got it", value: null, variant: "ghost" },
-      { label: "Say what my hero just did", variant: "primary", onClick: () => { setTimeout(() => whatHappened(load(), mount), 0); } },
-    ] });
+  // The story keeps the goal on screen with the button that moves it, so no second box is needed.
+  showToast("Goal set. When the story brings your hero closer, press “I got closer to my goal”.", { variant: "good", timeout: 7000 });
 }
 
 /** Audit A24: 1s cancel 6s; a net-negative result pushes the objective one step back. */
@@ -1921,17 +1976,22 @@ export function rollObjective(state, obj) {
   if (net > 0) {
     const next = Math.min(ladder.length - 1, idx + net);
     obj.status = ladder[next].key;
-    message = `Advanced to ${ladder[next].name}.`;
+    message = ladder[next].key === "reached" ? "Your hero reached the goal!"
+      : `Your hero is ${net === 1 ? "one step" : `${net} steps`} closer to the goal. ${plural(ladder.length - 1 - next, "step")} to go.`;
   } else if (net < 0) {
     const back = Math.max(0, idx - 1);
     obj.status = ladder[back].key;
-    message = `Complication! Pushed back to ${ladder[back].name}. Overcoming it becomes your next milestone: ${complexPhrase()}.`;
+    message = `Setback: ${idx > 0 ? "the goal is one step further away" : "the goal is as far away as it can be"}. A new problem is in the way: “${complexPhrase()}”. Decide what that means; dealing with it is your next step toward the goal.`;
   } else {
-    message = "No progress — consider why this milestone didn't help, or what minor complication appeared.";
+    message = sixes === 0 ? "No 6 this time, so the goal did not move. What got in the way?"
+      : sixes === 1 ? "Your 6 was cancelled by a 1, so the goal did not move this time."
+        : `Your ${sixes} sixes were cancelled by ${ones} ones, so the goal did not move this time.`;
   }
-  logEvent(state, `Objective "${obj.name}": ${sixes} successes, ${ones} banes. ${message}`);
+  const at = ladder.find((l) => l.key === obj.status).name;
+  const small = `${plural(dice, "die", "dice")}, ${sixes ? plural(sixes, "six", "sixes") : "no six"}, ${ones ? plural(ones, "one") : "no ones"} (each 1 cancels a 6) · now ${at}${penalty ? ` · ${phase.name}: ${penalty} dice` : ""}`;
+  logEvent(state, message, { tag: obj.status === "reached" ? "reached" : net > 0 ? "closer" : net < 0 ? "setback" : "stuck", fine: small });
   const reading = { from: fromKey, to: obj.status, dice, faces, sixes, ones, level: state.crisisLevel };
-  return { faces, sixes, ones, net, message, penalty, phase, dice, reading };
+  return { faces, sixes, ones, net, message, penalty, phase, dice, reading, fine: small };
 }
 
 function objectiveCheck(state, obj, mount) {
@@ -1940,8 +2000,8 @@ function objectiveCheck(state, obj, mount) {
   modal({ title: obj.name,
     body: el("div", {},
       diceRow(r.faces),
-      r.penalty ? el("p", { class: "warn small", text: `${r.phase.name}: ${r.penalty} progress dice.` }) : null,
-      botRead(el("p", { text: r.message }), "objective-roll", r.reading)),
+      el("p", { class: "lede", text: r.message }),
+      botRead(fine(r.fine), "objective-roll", r.reading)),
     actions: [{ label: "OK", variant: "primary" }] });
   renderSolo(mount);
 }
@@ -1950,9 +2010,9 @@ function completeObjective(state, obj, mount) {
   Store.updateCharacter((ch) => { ch.state.karma += obj.karma; });
   state.objectives = state.objectives.filter((x) => x.id !== obj.id);
   state.awaitingSocial = true;   // step 5: a completed objective calls for a social scene
-  logEvent(state, `Objective complete: ${obj.name} (+${obj.karma} karma)`);
+  logEvent(state, `Goal reached: ${asName(obj.name)}. Your hero earns ${obj.karma} karma.`, { tag: "reached" });
   save(state);
-  showToast(`Objective complete: +${obj.karma} karma. Social scene next.`, { variant: "good" });
+  showToast(`+${obj.karma} karma: points that make your hero better between issues. Next: a quiet scene.`, { variant: "good" });
   renderSolo(mount);
 }
 
@@ -1961,7 +2021,7 @@ function completeObjective(state, obj, mount) {
 function alliesCard(state, mount) {
   const card = el("div", { class: "timer-group" }, el("h4", { class: "group-head", text: "Allies" }),
     helpPanel(["A group helping you, tracked as one unit rather than as individual NPCs.", "Check them to see how they hold up: each 6 is a success (2 damage each in a fight), each 1 drops their status one step toward Alone.", "Allies aiding you directly give +2 dice to your own roll."]),
-    el("p", { class: "trigger", text: "Check when: the group faces a threat or tries something dangerous. Off-screen, once every few hours of game time." }));
+    el("p", { class: "trigger", text: "People helping your hero. Roll when the group faces a threat or tries something dangerous. If they are somewhere else, once every few hours of story time." }));
   for (const a of state.allies) {
     const ladder = S.ALLY_TIMER.ladder;
     const idx = Math.max(0, ladder.findIndex((l) => l.key === a.status));
@@ -1983,7 +2043,7 @@ function alliesCard(state, mount) {
       ],
     }));
   }
-  if (!state.allies.length) put(card, el("p", { class: "muted small", text: "No allies yet? Add a group — the dialog can suggest one (police, soldiers, bystanders…)." }));
+  if (!state.allies.length) put(card, el("p", { class: "muted small", text: "No allies yet, and that is fine. If you want some, add a group: the app can suggest one (police, soldiers, bystanders…)." }));
   put(card, el("button", { class: "btn", onclick: () => addAllies(state, mount) }, "Add an ally group"));
   return card;
 }
@@ -2039,7 +2099,7 @@ export function rollAlly(state, ally, bonus, inFight) {
     sixes ? `${sixes} success${sixes === 1 ? "" : "es"}${inFight ? ` — ${damage} damage to enemies` : ""}.` : "No successes.",
     ones ? `${ones} setback(s): now ${ladder[next].name}.` : "",
   ].filter(Boolean).join(" ");
-  logEvent(state, `Ally check (${ally.name}): ${text}`);
+  logEvent(state, `${ally.name.split(" — ")[0]}: ${text}`, { tag: "help", fine: `Ally check: ${plural(dice, "die", "dice")}` });
   return { faces, sixes, ones, damage, text, dice, status: ladder[next].name };
 }
 
@@ -2333,11 +2393,13 @@ export function sequenceIndex(state) {
 }
 
 async function startEncounter(state, mount) {
-  const guide = { allClear: "Navigating an unknown location with no warning of enemies.",
-    confirmed: "You know enemies are here.", closing: "Enemies are already converging on you.",
-    near: "Enemies are already converging on you." };
-  const presence = await chooseModal("Starting enemy presence", S.ENCOUNTER_TIMER.ladder.slice(0, 6).map((l) => ({
-    label: l.name, hint: `${l.dice} enemy dice${guide[l.key] ? ` — ${guide[l.key]}` : ""}`, value: l.key })), { allowCancel: true });
+  // The three statuses the chapter describes keep its meaning; the ones between are the steps between.
+  const guide = { allClear: "Not sure? Pick this. A strange place, but no sign of enemies.",
+    uncertain: "A small doubt.", suspected: "Something feels wrong.",
+    confirmed: "You know enemies are here.", closing: "They are already coming for you.",
+    near: "They are already coming for you, and close." };
+  const presence = await chooseModal("How likely are enemies here?", S.ENCOUNTER_TIMER.ladder.slice(0, 6).map((l) => ({
+    label: l.name, hint: `${guide[l.key]} The app rolls ${plural(l.dice, "die", "dice")}.`, value: l.key })), { allowCancel: true });
   if (!presence) return;
   state.encounter = { presence, phase: "moving", lastCheck: null, detail: null };
   logEvent(state, `Encounter timer started at ${encRung(presence).name}.`);
@@ -2374,8 +2436,10 @@ export function rollEncounter(state) {
   } else {
     enc.phase = "moving";
   }
-  logEvent(state, `Encounter check: ${sixes} sixes → ${ladder[next].name}`);
-  return { faces, sixes, ones, highest, dice, presence: ladder[next], behaviour, threat, evidence:
+  const plain = behaviour ? (/False alarm/.test(behaviour.name) ? "Something moves — but it is a false alarm." : "Someone is here!")
+    : sixes ? "Someone may be near: there are signs of them." : "No sign of hidden enemies.";
+  logEvent(state, plain, { tag: "hidden", fine: `Encounter check: ${sixes ? plural(sixes, "six", "sixes") : "no six"} · ${ladder[next].name}` });
+  return { plain, faces, sixes, ones, highest, dice, presence: ladder[next], behaviour, threat, evidence:
     sixes ? S.ENCOUNTER_TIMER.evidence.find((e) => e.sixes === Math.min(3, sixes)) : null };
 }
 
@@ -2554,7 +2618,7 @@ async function escapeEncounter(state, mount) {
     : "You are caught up in the encounter — draw initiative." };
   enc.phase = escaped ? "reset" : "standoff";
   if (!escaped) enc.spotted = { hero: true, npcs: true };
-  logEvent(state, `Escape roll: ${dice} dice, ${sixes} sixes — ${escaped ? "escaped" : "caught"}.`);
+  logEvent(state, escaped ? "Your hero gets away." : "Your hero is caught before they can get away.", { fine: `Escape roll: ${plural(dice, "die", "dice")}, ${plural(sixes, "six", "sixes")}` });
   save(state);
   const body2 = diceLine(faces, `${dice} AGILITY dice${mod ? ` (${mod > 0 ? "+" : ""}${mod})` : ""} — ${escaped ? "you escape" : "you are caught"}.`);
   const bonus = bonusSixBlock(state, sixes);
@@ -2571,14 +2635,13 @@ async function escapeEncounter(state, mount) {
  */
 async function pickEncounterEnemy(state) {
   const sixes = Math.min(3, state.encounter?.lastCheck?.sixes || 1);
-  const threat = state.encounter?.threat || S.ENEMY_THREAT[0];
   const minions = NPC_PROFILES.filter((n) => n.minion);
   const singles = NPC_PROFILES.filter((n) => !n.minion);
   const pool = sixes >= 3 ? ADVERSARIES : sixes === 2 ? minions : singles;
-  const pick = await chooseModal(`What are you facing? (${threat.name})`, [
-    { label: "Roll one from the book", hint: threat.examples, value: "__roll" },
-    { label: "Name it myself", hint: "Established facts beat the table — a blank enemy you fill in", value: "__own" },
-    { label: "Nothing yet", hint: "Add it on the Action screen instead", value: "__skip" },
+  const pick = await chooseModal("Who is your hero up against?", [
+    { label: "Pick for me", hint: "Not sure? Pick this: the dice choose from this list", value: "__roll", icon: "die" },
+    { label: "Name it myself", hint: "Someone from your story", value: "__own" },
+    { label: "Nothing yet", hint: "Start with nobody there; add them later", value: "__skip" },
     ...pool.map((p) => ({ label: p.name, hint: p.desc || p.descriptor || "", value: p.name, bot: { armor: Combat.guessArmor(p) } })),
   ]);
   if (!pick || pick === "__skip") return null;
@@ -2603,7 +2666,7 @@ async function startFight(state, mount) {
   const combat = Combat.startActionScene();
   if (enemy) Combat.joinCombat(combat, enemy);
   Store.saveCombat(combat);
-  logEvent(state, `Fight broke out${enemy ? ` against ${enemy.name}` : ""}.`);
+  logEvent(state, enemy ? `A fight breaks out! ${enemy.name} against your hero.` : "A fight breaks out!", { tag: "fight" });
   save(state);
   // Crisis Mode plays its fights in the story, turn by turn; the fight board is its drawer.
   showToast(enemy ? `${enemy.name} steps in. The fight plays out in the story.` : "Add the enemy from the board.", { variant: "good", timeout: 6000 });
@@ -2757,7 +2820,7 @@ async function searchZone(state, mount) {
   if (bonus) body.append(bonus);
   state.encounter.detail = { kind: "Search", text, note: "Searching takes time — check your crisis timers." };
   state.encounter.phase = "advance";
-  logEvent(state, `Searched the zone: ${sixes} sixes.`);
+  logEvent(state, sixes ? "The search turns something up." : "The search finds nothing.", { fine: `Search: ${plural(sixes, "six", "sixes")}` });
   save(state);
   modal({ title: "Search", body, actions: [{ label: "OK", variant: "primary" }] });
   renderSolo(mount);
@@ -2798,6 +2861,14 @@ function referenceCard(state, mount) {
  * Called by the End social scene lifecycle bundle so a social scene played through the normal
  * table flow also satisfies solo loop step 5 — otherwise the Solo screen stays stuck on it.
  */
+/** A fight took time: until it is accounted for, the story's first card is what the danger did meanwhile. */
+export function markFightOver() {
+  const state = load();
+  if (!state.alert) return;
+  state.fightOver = true;
+  save(state);
+}
+
 export function markSocialScenePlayed() {
   const state = load();
   if (!state.awaitingSocial) return false;

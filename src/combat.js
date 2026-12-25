@@ -14,7 +14,7 @@ import { NPC_PROFILES, CREATURES } from "../data-npcs.js";
 import { icon } from "./icons.js";
 import { ADVERSARIES } from "../data-monsters.js";
 import { BINARY_ENGINE } from "../data-solo.js";
-import { spendStress, askManualFaces } from "./power-automation.js";
+import { spendStress, askManualFaces, PUSH_LABEL, pushCost } from "./power-automation.js";
 
 /* ---------------------------------------------------------------- state */
 
@@ -246,31 +246,31 @@ export function howToPlay() {
   const solo = Settings.soloMode();
   const s = sessionStage();
   const beat = (n, title, lines, action) => el("div", { class: "howto-beat" },
-    el("p", { class: "next-step-eyebrow", text: `Beat ${n}` }),
+    el("p", { class: "next-step-eyebrow", text: `Part ${n}` }),
     el("h4", { text: title }),
     ...lines.map((t) => el("p", { class: "small", text: t })),
     action || null);
 
   const body = el("div", {},
     el("p", { class: "lede", text: solo
-      ? "Solo play: the app is your Game Master. It tells you what happens; you say what your hero does."
+      ? "The app rolls the dice and throws trouble at you. You say what happens and what your hero does. There is no wrong answer."
       : "You play one hero. Someone describes a situation, you say what your hero does, and dice settle anything risky." }),
     el("p", { class: "muted small", text: `Right now you are at: ${s.title}.` }));
 
   body.append(beat(1, "Starting",
     solo
-      ? ["Generate a crisis alert. That is your emergency — the app rolls it from the threat tables.",
-         "Make an event check, then engage one of the crises it turns up. Engaging starts a crisis timer, which is the clock that makes things get worse while you are busy."]
+      ? ["Press Sound the crisis alert. The app rolls tonight's trouble.",
+         "Make an event check to see if it gets worse, then take on the crisis. From then on the danger gets closer as time passes. Give your hero a goal."]
       : ["Press Start session. That closes karma spending and opens the record.",
          "Then start an action scene when trouble arrives, or just play out a social scene first."],
-    el("button", { class: "btn tiny primary", onclick: () => { location.hash = solo ? "#/story" : "#/home"; if (!solo) openLifecycle("start"); } },
+    solo && /^#\/story/.test(location.hash) ? null : el("button", { class: "btn tiny primary", onclick: () => { location.hash = solo ? "#/story" : "#/home"; if (!solo) openLifecycle("start"); } },
       solo ? "Go to the story" : "Start session")));
 
   body.append(beat(2, "Keeping it going",
     solo
-      ? ["Decide what your hero does, then press Say what your hero just did. The app works out which checks that action triggers and rolls them.",
-         "Ask the oracles whenever you would have asked a GM: yes/no, a complex answer, or describe a place.",
-         "After something resolves, play a social scene to get Resolve back."]
+      ? ["Decide what your hero does and press the big card that fits. The app rolls what it needs and tells you what changed.",
+         "One 6 on the dice and it works. No 6 and it fails, but the story goes on. Write or tap a line whenever you like; you can always skip it.",
+         "When the story brings your hero closer to the goal, press I got closer to my goal."]
       : ["Alternate action scenes and social scenes. Action costs Health; social scenes give Resolve back.",
          "Tap an attribute on your Sheet to roll it. One 6 succeeds; extra 6s buy stunts.",
          "This card always names the single next thing to do — you never have to work it out."],
@@ -278,13 +278,13 @@ export function howToPlay() {
 
   body.append(beat(3, "Finishing well",
     solo
-      ? ["When the danger is dealt with, press Resolve crisis, then play a social scene.",
-         "Then Head home: full Health and Resolve back, and every objective you reached pays its karma. That is where solo karma is banked.",
-         "Karma is spent between sessions, and home counts."]
+      ? ["When you decide the danger is dealt with, press The danger is dealt with, under the big cards.",
+         "Play a quiet scene, then Head home: all Health and Resolve come back, and goals you reached pay karma, the points that make your hero better.",
+         "To stop part way, press Menu, then Stop for tonight. Everything is saved."]
       : ["Press Finish for now — that is End session.",
          "It runs the ten karma questions, applies Reputation, and unlocks karma spending until you start the next session.",
          "Everything you rolled and wrote is already in the Journal."],
-    s.end ? el("button", { class: "btn tiny", onclick: () => s.end.run() }, s.end.label) : null));
+    s.end && !solo ? el("button", { class: "btn tiny", onclick: () => s.end.run() }, s.end.label) : null));
 
   body.append(el("p", { class: "cite" },
     el("a", { href: "#/learn", class: "rules-link" }, "Longer walkthrough with worked examples")));
@@ -299,7 +299,7 @@ export function howToPlay() {
  * off the initiative list, let the defender declare a block or dodge (rolled from their own
  * attributes, not typed in), roll, then APPLY the damage. Nothing is copied by hand.
  */
-async function openAttack(attacker, combat, mount, { power = null } = {}) {
+async function openAttack(attacker, combat, mount, { power = null, auto = false } = {}) {
   // An attack power (SNARE, BLAST, STUN …) is an attack like any other: a target on the board, a
   // declared defence, a roll — and on a hit its damage and its printed condition land (§3.14).
   const pdef = power ? R.findPower(power.name) : null;
@@ -312,15 +312,19 @@ async function openAttack(attacker, combat, mount, { power = null } = {}) {
     return;
   }
 
-  const kind = pdef ? pdef.attack : await chooseModal(`${attacker.name} attacks — how?`, [
-    { label: "Slugfest", hint: "FIGHTING, same zone, full action. Blockable.", value: "slugfest", icon: "attack" },
-    { label: "Shooting", hint: "AGILITY at range, full action. Dodgeable.", value: "shooting", icon: "target" },
-    { label: "Charge", hint: "STRENGTH, full + quick. Cannot be blocked, can be dodged.", value: "charge", icon: "movement" },
-    { label: "Grapple", hint: "FIGHTING, no weapon. Blockable.", value: "grapple", icon: "immobilised" },
+  // "Let the app play their turn": the enemy uses whichever attack it is better at, on anyone on the
+  // other side. Your own hero's defence is still asked — that choice is yours.
+  const better = (attacker.attrs?.agility || 0) > (attacker.attrs?.fighting || 0) ? "shooting" : "slugfest";
+  const kind = pdef ? pdef.attack : auto ? better : await chooseModal(`${attacker.name} attacks — how?`, [
+    { label: "Slugfest", hint: "Punch or kick, up close. Rolls FIGHTING; they can try to block", value: "slugfest", icon: "attack" },
+    { label: "Shooting", hint: "From a distance. Rolls AGILITY; they can try to dodge", value: "shooting", icon: "target" },
+    { label: "Charge", hint: "Run straight into them. Rolls STRENGTH; no block, but they can dodge", value: "charge", icon: "movement" },
+    { label: "Grapple", hint: "Grab and hold them. Rolls FIGHTING; they can try to block", value: "grapple", icon: "immobilised" },
   ]);
   if (!kind) return;
 
-  const targetId = targets.length === 1 ? targets[0].id : await chooseModal(pdef ? `${R.powerDisplayName(power)} — at whom?` : "Attack whom?", targets.map((t) => ({
+  const others = targets.filter((t) => (t.side === "adversary") !== (attacker.side === "adversary"));
+  const targetId = targets.length === 1 ? targets[0].id : auto && others.length ? pickOne(others).id : await chooseModal(pdef ? `${R.powerDisplayName(power)} — at whom?` : "Attack whom?", targets.map((t) => ({
     label: t.name + (t.minionCount > 0 ? ` (${t.health} left)` : ""),
     hint: `${t.altitude} · Health ${t.health}/${t.maxHealth}${t.armor ? ` · Armor ${t.armor}` : ""}${t.huge ? " · Huge" : ""}`,
     value: t.id, bot: { side: t.side, armor: t.armor || 0 } })));
@@ -342,18 +346,18 @@ async function openAttack(attacker, combat, mount, { power = null } = {}) {
     let declared = false;
     if (dice > 0) {
       const opts = [
-        { label: `They ${defKind}`, hint: `${dice} ${defAttr.toUpperCase()} dice; each 6 cancels one of the attacker's`, value: "yes" },
-        { label: "No defence", hint: "Keep their quick action", value: "no" },
+        { label: target.side === "hero" ? `Yes, ${defKind} it` : `They ${defKind}`, hint: `Rolls ${dice} dice; each 6 cancels one of the attacker's`, value: "yes" },
+        { label: "No defence", hint: target.side === "hero" ? "Keep your quick action for something else" : "They do nothing", value: "no" },
       ];
-      if (Settings.soloMode() && target.side !== "hero") opts.unshift({ label: "Let the oracle decide", hint: "Yes / no on a D6 — 4 or more and they defend", value: "oracle", icon: "oracle" });
+      if (Settings.soloMode() && target.side !== "hero") opts.unshift({ label: "Let the app choose what they do", hint: "Not sure? Pick this. One die: 4 or more and they defend", value: "oracle", icon: "oracle" });
       // Declared before the roll (§3.2); it costs the defender their quick action.
-      const pick = await chooseModal(`Does ${target.name} ${defKind}? (before the roll, costs a quick action)`, opts);
+      const pick = await chooseModal(`Does ${target.name} ${defKind}?`, opts, { note: "Decided before the dice are rolled. Defending uses up a quick action." });
       if (!pick) return;
       if (pick === "oracle") {
         const v = d6();
         const entry = tableLookup(BINARY_ENGINE.entries, v);
         declared = v >= 4;
-        showToast(`Oracle: ${v} — ${entry?.text || (declared ? "Yes" : "No")}. ${target.name} ${declared ? `${defKind}s` : "does not defend"}.`, { timeout: 5000 });
+        showToast(`${target.name} ${declared ? `tries to ${defKind}` : `does not ${defKind}`}. (The app rolled ${v}: ${entry?.text || (declared ? "Yes" : "No")}.)`, { timeout: 5000 });
       } else declared = pick === "yes";
     }
     if (declared) { defence = { kind: defKind, dice }; spendDefence(target); }
@@ -369,7 +373,7 @@ async function openAttack(attacker, combat, mount, { power = null } = {}) {
   const flags = conditionFlags(target.conditions);
   const helpless = !!(flags.losesTurn || flags.noPhysicalActions);
   let situ = { unaware: false, underMinimumRange: false };
-  if (kind === "shooting" || helpless) {
+  if (!auto && (kind === "shooting" || helpless)) {
     const opts = [];
     if (helpless) opts.push({ label: `${target.name} is ${(flags.losesTurn || flags.noPhysicalActions).toLowerCase()} — unaware or restrained`, hint: "+2 dice, and they cannot block", value: "unaware" });
     if (kind === "shooting") opts.push({ label: "Closer than the weapon's minimum range", hint: "−3 dice", value: "min" });
@@ -434,6 +438,7 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
   const available = stunts.length ? Math.max(0, effective - 1) : 0;
   const cond = roll.meta.condition ? R.findCondition(roll.meta.condition) : null;
   const chosen = new Set();
+  const heroTarget = target.side === "hero";
 
   // Bot reading (play-bots): the attack and any declared defence, invisible.
   const body = el("div", { "data-bot": "attack-roll", "data-bot-kind": kind, "data-bot-attacker": attacker.name, "data-bot-target": target.name,
@@ -449,18 +454,27 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
         el("div", { class: "dice-row" }, ...defence.roll.dice.map((v, i) =>
           dieEl(v, i))));
     }
-    const dmg = damageFor();
-    body.append(el("p", { class: `outcome ${effective ? "good" : "bad"}`,
+    const dmg = damageFor(), lost = net();
+    // Green is good for YOUR side: a hit on the hero is never green, a block that holds never red.
+    const good = heroTarget ? !effective || (!lost && !cond) : !!effective;
+    body.append(el("p", { class: `outcome ${good ? "good" : "bad"}`,
       text: effective
-        ? (dmg ? `Hit — ${dmg} damage${target.armor ? ` before ${target.name}'s Armor ${target.armor}` : ""}${cond ? `, and ${cond.name.toLowerCase()}` : ""}.`
-          : `Hit — ${cond ? cond.name : "no damage"} on ${target.name}.`)
-        : roll.sixes && defence ? `Stopped — the ${defence.kind} cancelled it.` : "Miss." }));
+        ? (lost && lost >= target.health ? `${heroTarget ? "" : "Hit! "}${target.name} goes down!`
+          : lost ? `${heroTarget ? `${target.name} is hit` : "Hit!"}${heroTarget ? " and loses" : ` ${target.name} loses`} ${lost} Health${cond ? `, and is ${cond.name.toLowerCase()}` : ""}.`
+          : cond ? `Hit! ${target.name} is ${cond.name.toLowerCase()}.`
+            : heroTarget ? "Your armor stops it. You lose nothing." : `Hit, but ${target.name}'s armor stops it all.`)
+        : defence && roll.sixes ? (defence.kind === "block" ? (heroTarget ? `Blocked! ${target.name} is unhurt.` : `Blocked: ${target.name} stops it.`)
+          : (heroTarget ? `Dodged! ${target.name} is unhurt.` : `Dodged: ${target.name} gets out of the way.`))
+          : heroTarget ? `Missed! ${target.name} is unhurt.` : "It misses." }));
+    if (effective && dmg && target.armor) body.append(el("p", { class: "muted small fine", text: `${dmg} damage, less Armor ${target.armor}` }));
+    const cost = pushCost(roll);
+    if (cost) body.append(cost);
     if (defence?.note) body.append(el("p", { class: "warn", text: defence.note }));
     // One burst, on the first draw only — re-drawing for a stunt toggle should not replay it.
     if (!burstShown) { burstShown = true; sfx(body, effective ? "POW!" : defence?.kind === "dodge" ? "WHOOSH!" : defence ? "BLOCK!" : "WHIFF!", effective ? "" : "zap"); }
 
     if (effective && available) {
-      body.append(el("p", { class: "muted small", text: `${available} stunt${available === 1 ? "" : "s"} available — tap to apply.` }));
+      body.append(el("p", { class: "muted small", text: `${available === 1 ? "An extra 6! Add one extra effect" : `Extra 6s! Add up to ${available} extra effects`} (a stunt), or none.` }));
       const row = el("div", { class: "chiprow" });
       for (const st of stunts) {
         row.append(el("button", {
@@ -470,6 +484,7 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
             else if (chosen.size < available) chosen.add(st.name);
             else { showToast(`Only ${available} stunt${available === 1 ? "" : "s"} to spend.`, { variant: "warn" }); return; }
             draw();
+            relabel();
           },
         }, st.name));
       }
@@ -481,8 +496,7 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
     }
     body.append(el("p", { class: "cite" }, el("a", { href: "#/rules/stunts", class: "rules-link" }, "Rules: Stunts")));
     body.append(el("p", { class: "stage-label",
-      text: upNext ? `Turn spent — ${upNext.name} acts next (card #${upNext.card || "—"}).`
-        : "Turn spent — everyone has acted. Draw the next round." }));
+      text: upNext ? `After this: ${upNext.name}'s turn.` : "After this: everyone has had a turn, so a new round starts." }));
   };
 
   const damageFor = () => {
@@ -490,21 +504,30 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
     if (chosen.has("Double Damage")) d *= 2;
     return d;
   };
+  /** Health really lost: damage less Armor, and never more than is left. */
+  const net = () => Math.min(target.health, Math.max(0, damageFor() - (target.armor || 0)));
 
   draw();
   // A hit that is never applied is the worst outcome available here: the roll is already in the
   // journal, so the record says the blow landed while the board says the target is untouched.
   // The way out therefore has to NAME what it does — "Done" reads like a confirm.
   let applied = false, pushed = false;
-  const applyLabel = () => [damageFor() ? `${damageFor()} damage` : null, cond ? cond.name : null].filter(Boolean).join(" + ") || "the hit";
+  const applyLabel = () => [net() ? `${net()} damage` : null, cond ? cond.name : null].filter(Boolean).join(" + ") || "the hit";
+  const applyText = () => (heroTarget && !net() && !cond && !chosen.size ? "Carry on" : `Apply ${applyLabel()}`);
+  let shown = null;
+  // The button says what it will do, so choosing a stunt has to change it.
+  const relabel = () => {
+    const b = shown?.dialog.querySelector('[data-bot="dialog-action"][data-bot-primary]');
+    if (b) { b.textContent = applyText(); b.setAttribute("data-bot-label", applyText()); }
+  };
   const actions = [{ label: effective ? "Don't apply it" : "Done", variant: "ghost" }];
   if (effective) {
-    actions.push({ label: `Apply ${applyLabel()}`, variant: "primary", onClick: () => {
+    actions.push({ label: applyText(), variant: "primary", onClick: () => {
       if (damageFor()) applyAttackDamage(target, damageFor(), combat, [...chosen]);
       else for (const st of chosen) applyStunt(target, st);
       if (cond) {
         target.conditions = { ...target.conditions, [cond.key]: true };
-        Journal.record({ kind: "state", text: `${target.name} is ${cond.name.toLowerCase()} (${roll.meta.power || "attack"}).` });
+        Journal.record({ kind: "state", text: `${target.name} is ${cond.name.toLowerCase()} (${roll.meta.power || "attack"}).`, detail: { tag: heroTarget ? "heroHurt" : "foeHurt" } });
         showToast(`${target.name} is ${cond.name.toLowerCase()}.`, { variant: "good" });
       }
       save(combat);
@@ -517,7 +540,7 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
   const heroChar = attacker.refId ? Store.getCharacter(attacker.refId) : null;
   const pushCheck = heroChar ? Roller.canPush(heroChar, roll) : { ok: false };
   if (pushCheck.ok) {
-    actions.unshift({ label: "Push the roll", variant: "warn", keepOpen: true, onClick: async (close) => {
+    actions.unshift({ label: PUSH_LABEL, variant: "warn", keepOpen: true, onClick: async (close) => {
       const manual = Settings.manualDice() ? await askManualFaces() : null;
       const res = Roller.pushRoll(heroChar, roll, manual);
       if (!res.ok) { showToast(res.reason, { variant: "warn" }); return; }
@@ -539,10 +562,16 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
       return true;
     } });
   }
-  modal({ title: `${attacker.name} → ${target.name}${roll.meta.power ? ` (${roll.meta.power})` : ""}`, body, actions, beat: true }).promise.then(() => {
+  shown = modal({ title: `${attacker.name} → ${target.name}${roll.meta.power ? ` (${roll.meta.power})` : ""}`, body, actions, beat: true });
+  shown.promise.then(() => {
     if (pushed) return;   // the pushed roll opens its own result
+    // A miss is a moment too: without a line of its own the story ended on the defender's dice.
+    if (!effective && !applied) {
+      const how = roll.sixes && defence ? (defence.kind === "block" ? "but it is blocked" : "but it is dodged") : "and misses";
+      Journal.record({ kind: "state", text: `${attacker.name} attacks ${target.name}, ${how}.`, detail: { tag: heroTarget ? "foeMiss" : "heroMiss" } });
+    }
     if (effective && !applied) {
-      showToast(`No damage applied — ${target.name} is untouched. Use Damage on their card if that was a mistake.`,
+      showToast(`Not applied: ${target.name} loses nothing. If that was a mistake, use Damage on their card (Menu, The fight board).`,
         { variant: "warn", timeout: 7000 });
     }
     announce(upNext ? `${upNext.name} acts next.` : "Everyone has acted.");
@@ -576,28 +605,41 @@ let lastBotDamage = null;   // the last blow's numbers, read off the board by th
 export function applyAttackDamage(target, amount, combat, stunts = []) {
   const after = Math.max(0, amount - (target.armor || 0));
   const before = target.health;
+  const own = target.side === "hero";
   // Every blow that lands is also a line in the record — the story screen reads the fight from it.
   // `detail.bot` carries the numbers for the play bots' referee (shown nowhere).
-  const say = (text, opts) => {
+  const say = (text, tag, opts, small = null) => {
     showToast(text, opts);
     const bot = { name: "damage", target: target.name, before, amount, armor: target.armor || 0,
       healthafter: target.health, minion: target.minionCount > 0 ? 1 : 0, hero: target.refId ? 1 : 0 };
     lastBotDamage = { ...bot, seq: (lastBotDamage?.seq || 0) + 1 };
-    Journal.record({ kind: "state", text, detail: { bot } });
+    Journal.record({ kind: "state", text, detail: { bot, tag, fine: small } });
   };
   if (target.minionCount > 0) {
     target.health = Math.max(0, target.health - after);
-    say(`${after} minion(s) down. ${target.health} remain.`, { variant: "good" });
+    say(after ? `${target.name}: ${Math.min(after, before)} down, ${target.health} still standing.` : `${target.name}: their armor stops it.`,
+      target.health ? "foeHurt" : "foeDown", { variant: own ? "" : "good" });
   } else if (target.refId) {
-    Store.updateCharacter((ch) => { Roller.applyDamage(ch, amount, { armor: target.armor }); }, { id: target.refId });
+    let res = null;
+    Store.updateCharacter((ch) => { res = Roller.applyDamage(ch, amount, { armor: target.armor }); }, { id: target.refId });
     const updated = Store.getCharacter(target.refId);
     target.health = updated.state.health;
-    say(`${target.name} takes ${after}${updated.state.broken ? " — BROKEN" : ""}.`, { variant: updated.state.broken ? "danger" : "" });
+    if (updated.state.broken) {
+      const e = res?.crit?.entry;
+      const hurt = e ? ` Injury: ${e.name.replace(/!/g, "")}.` : "";
+      // "Broken" read as dead. Say which it is — and when it really is death, say that.
+      const what = e?.dead ? `${target.name} is killed.${hurt}`
+        : e?.dying ? `${target.name} is knocked out and badly hurt.${hurt} Without help within ${e.dying.toLowerCase()}, they die.`
+          : `${target.name} is knocked out, not dead. The story goes on.${hurt}`;
+      say(what, "heroDown", { variant: "danger", timeout: 6000 }, e ? `Broken (0 Health). ${e.desc}${e.healing && e.healing !== "—" ? ` Heals in: ${e.healing.toLowerCase()}.` : ""}` : "Broken (0 Health)");
+    } else say(after ? `${target.name} is hit and loses ${after} Health. ${target.health} left.` : `The armor stops it. ${target.name} loses nothing.`,
+      after ? "heroHurt" : "heroSafe", { variant: after ? "danger" : "good" });
   } else {
     target.health = Math.max(0, target.health - after);
     say(target.health === 0
-      ? `${target.name} is broken — knocked out or killed, as fits the moment.`
-      : `${target.name} takes ${after} damage.`, { variant: target.health === 0 ? "danger" : "good", timeout: 5000 });
+      ? `${target.name} is out of the fight.`
+      : after ? `${target.name} loses ${after} Health. ${target.health} left.` : `${target.name}'s armor stops it all.`,
+    target.health === 0 ? "foeDown" : "foeHurt", { variant: "good", timeout: 5000 }, target.health === 0 ? "Broken: knocked out or killed, you decide which fits" : null);
   }
   for (const st of stunts) applyStunt(target, st);
   save(combat);
@@ -619,7 +661,7 @@ export function renderCombat(mount) {
   if (!combat || !combat.active) {
     mount.append(el("div", { class: "empty" },
       el("h2", { text: "No action scene running" }),
-      el("p", { text: "Start a scene to draw initiative, track combatants and apply damage." }),
+      el("p", { text: "This page is only for fights. Start a scene when one breaks out; the app keeps track of whose turn it is and who is hurt." }),
       el("button", { class: "btn primary", "data-bot": "board", "data-bot-do": "start", onclick: () => { startActionScene(); renderCombat(mount); } }, "Start action scene"),
       // In Crisis Mode a fight is one beat of the solo loop; the way back must be on this screen.
       Settings.soloMode() ? el("a", { class: "btn ghost", href: "#/story" }, "Back to the story") : null,
@@ -917,12 +959,15 @@ async function openCombatantConditions(cb, combat, mount) {
 
 /** End the action scene through its lifecycle bundle. In Crisis Mode a fight is one beat of the
  *  solo loop, so play goes straight back to the story and says which move to report. */
-async function endFight(mount) {
-  if (!(await openLifecycle("action"))) return false;
+async function endFight(mount, { decided = false } = {}) {
+  // Stopping early asks first; a fight that is already won or lost has nothing left to ask.
+  if (!(await openLifecycle("action", { decided }))) return false;
   Store.clearCombat();
   if (Settings.soloMode()) {
-    showToast("Scene over. Next: “A fight or a long scene ended” rolls the timers.", { timeout: 9000 });
-    if (location.hash !== "#/story") location.hash = "#/story";
+    // The story then offers "See what the danger did meanwhile" as its first card.
+    const Solo = await import("./solo.js");
+    Solo.markFightOver();
+    if (!/^#\/story/.test(location.hash)) location.hash = "#/story";
   } else if (mount) renderCombat(mount);
   return true;
 }
@@ -933,8 +978,10 @@ export const combatActions = {
   attack: (id, mount) => { const c = getCombat(); const cb = c?.combatants.find((x) => x.id === id); return cb ? openAttack(cb, c, mount) : null; },
   // An attack power used in a fight: resolved against a board target like any attack.
   power: (id, mount, entry) => { const c = getCombat(); const cb = c?.combatants.find((x) => x.id === id); return cb ? openAttack(cb, c, mount, { power: entry }) : null; },
+  // Nobody runs the enemies in solo play, so the app can take their whole turn.
+  auto: (id, mount) => { const c = getCombat(); const cb = c?.combatants.find((x) => x.id === id); return cb ? openAttack(cb, c, mount, { auto: true }) : null; },
   nextRound: (mount) => { const c = getCombat(); return c ? advanceRound(c, mount) : null; },
-  end: (mount) => endFight(mount),
+  end: (mount, opts) => endFight(mount, opts),
   addOpponent: (mount) => openAddCombatant(mount),
 };
 
@@ -1106,7 +1153,7 @@ const BUNDLES = {
   adventure: { title: "End adventure", steps: D.LIFECYCLE.endAdventure },
 };
 
-export async function openLifecycle(kind) {
+export async function openLifecycle(kind, { decided = false } = {}) {
   const bundle = BUNDLES[kind];
   if (!bundle) return;
   const c = Store.activeCharacter();
@@ -1115,7 +1162,13 @@ export async function openLifecycle(kind) {
   if (kind === "session") return openSessionEnd(c);
 
   const preview = el("ul", {}, ...bundle.steps.map((s) => el("li", { text: s })));
-  const ok = await modal({
+  const plainFight = kind === "action" && Settings.soloMode();
+  const ok = decided || await modal(plainFight ? {
+    title: "End the fight?",
+    body: el("div", {}, el("p", { class: "lede", text: "The fight stops here, whoever is still standing. Your hero gets their breath back." }), el("p", { class: "muted small", text: "You can undo this straight after." }),
+      el("details", {}, el("summary", { text: "What happens" }), preview)),
+    actions: [{ label: "Keep fighting", value: false, variant: "ghost" }, { label: "End the fight", value: true, variant: "primary" }],
+  } : {
     title: bundle.title,
     body: el("div", {}, el("p", { class: "muted", text: "All of the steps below happen at once. You can undo them in one step." }), preview),
     actions: [{ label: "Cancel", value: false, variant: "ghost" }, { label: "Apply", value: true, variant: "primary" }],
@@ -1123,6 +1176,11 @@ export async function openLifecycle(kind) {
   if (!ok) return;
 
   const summaryLines = await applyBundle(kind, { id: c.id });
+  // In the story the scene itself says what happened; the toast only holds the way back.
+  if (plainFight) {
+    showToast("The fight is over.", { variant: "good", timeout: 7000, action: { label: "Undo", onClick: () => { Store.undo(); showToast("Undone."); } } });
+    return true;
+  }
 
   // A boundary is where people want to write, but it must never block play: the entry has already
   // landed, and the toast simply offers to annotate it.
@@ -1155,6 +1213,7 @@ export async function applyBundle(kind, { id } = {}) {
   Store.snapshot(bundle.title);
   const summaryLines = [];
   let socialScenePlayed = false;
+  let plain = null, small = null, tag = null;
   Store.updateCharacter((ch) => {
     if (kind === "start") {
       ch.state.session.spendUnlocked = false;   // karma is spent only BETWEEN sessions (§3.3)
@@ -1171,6 +1230,16 @@ export async function applyBundle(kind, { id } = {}) {
       ch.state.health = Math.min(Derived.maxHealth(ch), ch.state.health + heal);
       ch.state.broken = ch.state.health <= 0;
       summaryLines.push(`Health ${before} → ${ch.state.health} (+${ch.state.health - before}).`);
+      if (Settings.soloMode()) {
+        const hurt = (ch.state.crits || []).filter((x) => !x.healed).map((x) => D.CRITICAL_INJURIES.find((e) => e.roll === x.roll)).filter(Boolean);
+        const worst = hurt.sort((a, b) => b.roll - a.roll)[0];
+        const got = ch.state.health - before;
+        plain = `The fight is over. ${before <= 0 && ch.state.health > 0 ? "Your hero comes round and" : "Your hero"} ${got ? `gets back ${got} Health` : "needs no healing"} (${ch.state.health} of ${Derived.maxHealth(ch)}).`
+          + (ch.state.health < Derived.maxHealth(ch) ? " To heal the rest: a quiet scene with a few hours' rest, or Head home." : "")
+          + (worst ? ` Injury: ${worst.name.replace(/!/g, "")}. It heals by itself${worst.healing && worst.healing !== "—" ? ` in ${worst.healing.toLowerCase()}` : ""}.` : "");
+        small = worst ? worst.desc : null;
+        tag = before <= 0 ? "fightLost" : "fightWon";
+      }
       const cleared = Object.keys(ch.state.conditions).filter((k) => ch.state.conditions[k]);
       ch.state.conditions = {};
       // Wrecking is scene-scoped for play but SESSION-scoped for bad karma: carry it over before
@@ -1203,7 +1272,8 @@ export async function applyBundle(kind, { id } = {}) {
 
   // The journal's sessions are the app's sessions, so entries land under the right heading.
   if (kind === "start") Journal.startSession("", id || Store.activeCharacterId());
-  Journal.record({ kind: "lifecycle", text: `${bundle.title}${summaryLines.length ? ` — ${summaryLines.join(" ")}` : ""}`,
+  Journal.record({ kind: "lifecycle", text: plain || `${bundle.title}${summaryLines.length ? ` — ${summaryLines.join(" ")}` : ""}`,
+    detail: plain ? { tag, fine: small } : null,
     characterId: id || Store.activeCharacterId() });
   if (kind === "session" || kind === "adventure") Journal.endSession();
 

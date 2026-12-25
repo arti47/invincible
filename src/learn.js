@@ -39,7 +39,8 @@ function starRow(tut) {
   const n = tut.chapters.length;
   const got = tut.chapters.filter((_, i) => done.has(`${tut.key}:${i}`)).length;
   return el("p", { class: "learn-stars", role: "img", "aria-label": `${got} of ${n} chapters read` },
-    ...tut.chapters.map((_, i) => el("span", { class: `star ${done.has(`${tut.key}:${i}`) ? "on" : ""}`, "aria-hidden": "true", text: "★" })));
+    ...tut.chapters.map((_, i) => el("span", { class: `star ${done.has(`${tut.key}:${i}`) ? "on" : ""}`, "aria-hidden": "true", text: "★" })),
+    el("small", { class: "muted", text: ` ${got} of ${n} chapters read` }));
 }
 
 /** Lets another screen deep-link a specific tutorial — the Solo screen points at the solo walkthrough. */
@@ -77,7 +78,7 @@ export function renderLearn(mount) {
   } else if (activeTab === "solo") {
     mount.append(el("section", { class: "card" },
       el("h3", { text: "Ready to play" }),
-      el("p", { class: "small", text: "Turn Crisis Mode on and the Play tab opens it." }),
+      el("p", { class: "small", text: "This turns on solo play, the same as pressing Play on the title screen." }),
       el("div", { class: "row-actions" },
         el("button", { class: "btn primary", onclick: () => enableSolo(true) }, "Turn on Crisis Mode"),
         el("a", { class: "btn", href: "#/solo", onclick: () => enableSolo(false) }, "Open the Solo screen"))));
@@ -126,7 +127,8 @@ function heroCard(hero) {
     el("div", { class: "stat-tiles", role: "img", "aria-label": D.ATTRIBUTES.map((a) => `${a.short} ${hero.attributes[a.key]}`).join(" · ") },
       ...D.ATTRIBUTES.map((a) => el("span", { class: "stat-tile" },
         el("span", { class: "stat-abbr", text: a.short }), el("span", { class: "stat-val", text: String(hero.attributes[a.key]) })))),
-    el("p", { class: "stat-line", text: `Health ${s.maxHealth} · Resolve ${s.maxResolve} · Slugfest ${s.slugfest} · Armor ${s.armor.value} · ${R.findRank(hero.identity.rank).name}` }),
+    el("p", { class: "muted small", text: `${D.ATTRIBUTES.map((a) => `${a.short} is ${a.name.toLowerCase()}`).join(", ")}. The number is how many dice the hero rolls.` }),
+    el("p", { class: "stat-line", text: `Health ${s.maxHealth} · Resolve ${s.maxResolve} · Damage in a punch-up (Slugfest) ${s.slugfest} · Armor ${s.armor.value} · ${R.findRank(hero.identity.rank).name}` }),
     el("p", { class: "stat-line", text: `Powers: ${hero.powers.map((p) => R.powerDisplayName(p)).join(", ")} · Talents: ${hero.talents.map((t) => t.name).join(", ")}` }));
 }
 

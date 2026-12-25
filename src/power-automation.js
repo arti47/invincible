@@ -3,6 +3,7 @@
 
 import { el, clamp, dieEl } from "./core.js";
 import { modal, showToast, announce, chooseModal, sfx } from "./ui.js";
+import { ideaChips } from "./plain.js";
 import * as R from "./rules.js";
 import { D } from "./rules.js";
 import * as Derived from "./derived.js";
@@ -197,6 +198,14 @@ export async function askManualFaces() {
   return faces.length ? faces : null;
 }
 
+/** The push control says its price; the result then says what it cost (§3.1: 1 stress per 1). */
+export const PUSH_LABEL = "Push: try again (each 1 costs 1 Resolve)";
+export function pushCost(r) {
+  if (!r.pushes) return null;
+  return el("p", { class: r.stressTaken ? "warn" : "good", text: r.stressTaken
+    ? `Trying again cost you ${r.stressTaken} Resolve: one for each 1.` : "Trying again cost you nothing: no 1s." });
+}
+
 /** Shared result panel used by the roller, sheet and combat screens. */
 export function showRollResult(character, r, { damage = null, power = null, onPushed } = {}) {
   const diceRow = el("div", { class: "dice-row", "aria-label": `Dice: ${r.dice.join(", ")}` },
@@ -208,11 +217,15 @@ export function showRollResult(character, r, { damage = null, power = null, onPu
     "data-bot-sixes": r.sixes, "data-bot-ones": r.ones, "data-bot-pushes": r.pushes, "data-bot-stress": r.stressTaken,
     "data-bot-outcome": r.sixes ? "success" : "failure", "data-bot-stunts": r.sixes > 1 ? r.sixes - 1 : 0,
     "data-bot-predice": (r.preDice || []).join(","), "data-bot-passive": r.passive ? "1" : "", "data-bot-defending": r.defending ? "1" : "" },
-    el("p", { class: "roll-pool", text: `${r.label} — pool ${r.pool}${r.mods.length ? ` (${r.mods.map((m) => `${m.label} ${m.value > 0 ? "+" : ""}${m.value}`).join(", ")})` : ""}` }),
+    el("p", { class: "roll-pool", text: `${r.label} — ${r.pool} ${r.pool === 1 ? "die" : "dice"}${r.mods.length ? ` (${r.mods.map((m) => `${m.label} ${m.value > 0 ? "+" : ""}${m.value}`).join(", ")})` : ""}` }),
     diceRow,
-    el("p", { class: `outcome ${r.sixes ? "good" : "bad"}`, text: outcome }),
+    el("p", { class: `outcome ${r.sixes ? "good" : "bad"}`, text: r.sixes > 1 ? "It worked, better than planned!" : r.sixes ? "It worked!" : "It did not work." }),
+    pushCost(r),
     damage !== null ? el("p", { text: `Damage on a hit: ${damage} (reduced by the target's Armor).` }) : null,
-    r.sixes > 1 ? el("p", { class: "muted", text: `${r.sixes - 1} stunt${r.sixes - 1 === 1 ? "" : "s"} available.` }) : null,
+    r.sixes > 1 ? el("p", { text: `One 6 is enough. You have ${r.sixes - 1} extra, so add ${r.sixes === 2 ? "one good thing" : `up to ${r.sixes - 1} good things`} of your own.` })
+      : r.sixes ? null : el("p", { text: "You need at least one 6. Say what goes wrong, and the story goes on." }),
+    r.sixes > 1 ? ideaChips("great") : null,
+    el("p", { class: "muted small fine", text: `${r.sixes ? `${r.sixes} six${r.sixes === 1 ? "" : "es"}` : "No 6s"} · ${outcome}${r.sixes > 1 ? " (a stunt is an extra good effect)" : ""}` }),
     power ? el("p", { class: "cite" }, el("a", { href: "#/rules/powers", class: "rules-link" }, "Rules: Using powers")) : null);
 
   // Lettering, one burst per result: a push that landed, else spare 6s for stunts.
@@ -221,12 +234,14 @@ export function showRollResult(character, r, { damage = null, power = null, onPu
   const pushCheck = Roller.canPush(character, r);
   // A control that silently disappears reads as a missing feature, not a rule. Say why.
   if (!pushCheck.ok && pushCheck.reason) {
-    body.append(el("p", { class: "muted small", text: `Cannot push: ${pushCheck.reason}` }));
+    body.append(el("p", { class: "muted small", text: `No more tries: ${pushCheck.reason}` }));
+  } else if (pushCheck.ok) {
+    body.append(el("p", { class: "muted small", text: `Pushing rolls the dice again, except the 6s and 1s. Resolve is your hero's staying power: ${character.state.resolve} left.` }));
   }
   const actions = [{ label: "Done", variant: "primary" }];
   if (pushCheck.ok) {
     actions.unshift({
-      label: "Push the roll", variant: "warn", keepOpen: true,
+      label: PUSH_LABEL, variant: "warn", keepOpen: true,
       onClick: async (close) => {
         r.preDice = r.dice.slice();
         const manual = Settings.manualDice() ? await askManualFaces() : null;
@@ -247,8 +262,6 @@ export function showRollResult(character, r, { damage = null, power = null, onPu
         if (onPushed) onPushed(r);
       },
     });
-  } else if (pushCheck.reason) {
-    body.append(el("p", { class: "muted", text: pushCheck.reason }));
   }
   announce(`${r.label}: ${outcome}.`);
   return modal({ title: "Roll result", body, actions, beat: true });

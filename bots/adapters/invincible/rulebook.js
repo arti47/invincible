@@ -4,6 +4,7 @@
    creation wizard's "Build one for me". The dice are set first through the one dice hook
    (src/core.js d6() takes faces from window.__pbDice; empty for every player).               */
 
+const { PUSH_LABEL } = require("./flows");
 const ATTRS = ["fighting", "agility", "strength", "reason", "intuition", "presence"];
 // Ch.2 rank table (§3.4): points / start max / powers / reputation.
 const RANKS = {
@@ -57,9 +58,9 @@ async function rollAttr(u, attr, faces) {
 }
 
 async function push(u, faces) {
-  if (!(await u.has("dialog-action", { label: "Push the roll" }))) return null;
+  if (!(await u.has("dialog-action", { label: PUSH_LABEL }))) return null;
   if (faces) await u.dice(faces.map((v) => [6, v]));
-  await u.tap("dialog-action", { where: { label: "Push the roll" } });
+  await u.tap("dialog-action", { where: { label: PUSH_LABEL } });
   await u.wait(250);
   // Indomitable (a talent) may ask whether to ignore the stress: decline, the plain push is the rule under test.
   const take = (await u.all("dialog-action")).find((b) => /^Take \d+ stress$/.test(b.label || ""));
@@ -213,7 +214,7 @@ const rulebook = {
       expect: ({ n, after }) => (!after ? ["a failed roll with Resolve left should be pushable"]
         : [...(+after.sixes !== n ? [`all ${n} re-rolled dice came up 6, the app counts ${after.sixes}`] : []), ...(+after.stress !== 0 ? [`no 1s showing costs no stress, the app charged ${after.stress}`] : []), ...(+after.stunts !== n - 1 ? [`${n} sixes after a push buy ${n - 1} stunts, the app gives ${after.stunts}`] : [])]) },
     { id: "one-push-only", kind: "edge", rule: "double-push", cite: "Rulebook — Ch.4, pushing; Ch.3, talents",
-      run: async (u) => { const { n, a } = await rollCase(u, [], 3); await push(u, Array(n).fill(3)); const again = await u.has("dialog-action", { label: "Push the roll" }); const c = await hero(u); return { a, again, talent: (c.talents || []).some((t) => (t.name || t) === DOUBLE_PUSH[a]) }; },
+      run: async (u) => { const { n, a } = await rollCase(u, [], 3); await push(u, Array(n).fill(3)); const again = await u.has("dialog-action", { label: PUSH_LABEL }); const c = await hero(u); return { a, again, talent: (c.talents || []).some((t) => (t.name || t) === DOUBLE_PUSH[a]) }; },
       expect: ({ a, again, talent }) => (again === talent ? [] : [talent ? `${DOUBLE_PUSH[a]} allows a second push on ${a}; the app offers none` : `a ${a} roll is pushed once only (no ${DOUBLE_PUSH[a]}); the app offers a second push`]) },
     eventCase("event-2", [1, 1], { rise: 2, events: 2, opp: 0 }),
     eventCase("event-3", [1, 2], { rise: 1, events: 1, opp: 0 }),

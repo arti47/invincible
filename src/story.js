@@ -16,17 +16,19 @@
 
 import { el, clear, dieEl } from "./core.js";
 import { icon, roleColour } from "./icons.js";
-import { setBeatHost, showToast, chooseModal, confirmModal } from "./ui.js";
+import { setBeatHost, showToast, chooseModal, confirmModal, modal } from "./ui.js";
+import { momentFor, ideaChips } from "./plain.js";
+import { linkGlossary } from "./glossary-links.js";
 import { crisisDial, skyline, heroFigure, villainMask, headquarters, radar } from "./art.js";
 import * as Journal from "./journal.js";
 import * as Store from "./store.js";
 import * as Derived from "./derived.js";
 import { Settings } from "./settings.js";
 import { soloActions, renderSolo, crisisNow } from "./solo.js";
-import { combatActions, currentTurn, attackBlockedReason, renderCombat } from "./combat.js";
+import { combatActions, currentTurn, attackBlockedReason, renderCombat, howToPlay } from "./combat.js";
 import { usePower } from "./power-automation.js";
 import { openAttributeGuide } from "./sheet.js";
-import { setLearnTab } from "./learn.js";
+import { OBJECTIVE_TIMER } from "../data-solo.js";
 import * as R from "./rules.js";
 
 let storyMount = null;
@@ -50,6 +52,7 @@ setBeatHost({
   active: () => !!storyMount?.isConnected && document.body.dataset.route === "story",
   add(card) {
     pending.push(card);
+    linkGlossary(card, ".beat-result");
     const host = storyMount?.querySelector(".story-pending");
     if (host) { host.append(card); card.scrollIntoView?.({ block: "nearest", behavior: "smooth" }); }
   },
@@ -86,27 +89,38 @@ document.addEventListener("keydown", (e) => {
 
 /* ---------------------------------------------------------------- what to ask, after each beat */
 
-/** One question to write to, read off the latest beat. App copy only — no rules text is changed. */
-function promptFor(entry) {
-  if (!entry) return "Who is your hero, and where are they when this begins?";
+/**
+ * What kind of moment the latest beat is (plain.js): it picks the question, the ideas, the caption's
+ * heading and the picture. Engines tag their beats; older entries are read from their words.
+ */
+function tagFor(entry) {
+  if (!entry) return "start";
+  if (entry.detail?.tag) return entry.detail.tag;
   const t = entry.text || "";
-  if (entry.kind === "note") return "And then?";
-  if (entry.kind === "roll") {
-    const ok = (entry.detail?.sixes || 0) > 0;
-    return ok ? "It worked. What does that look like?" : "It didn't work. What goes wrong?";
-  }
-  if (/alert/i.test(t)) return "Where is your hero when the call comes in?";
-  if (/^Crisis event|crisis event/i.test(t)) return "What does your hero see happen?";
-  if (/^Event check/i.test(t)) return "How does the situation change?";
-  if (/Opportunity/i.test(t)) return "What opening does your hero spot?";
-  if (/Encounter|presence/i.test(t)) return "Who — or what — is out there?";
-  if (/Objective|objective/.test(t)) return "What did your hero learn, reach or lose?";
-  if (/[Aa]ll(y|ies)/.test(t)) return "How are the people with you holding up?";
-  if (/timer|Timer|→/.test(t)) return "The clock moved. What does your hero notice?";
-  if (entry.kind === "lifecycle") return "How does this end for your hero, for now?";
-  if (entry.kind === "state") return "How does your hero take it?";
-  return "What does your hero do or notice?";
+  if (entry.kind === "note") return "any";
+  if (entry.kind === "roll") return (entry.detail?.sixes || 0) > 1 ? "great" : entry.detail?.sixes ? "worked" : "failed";
+  if (/^Crisis resolved/i.test(t)) return "closedCrisis";
+  if (/alert/i.test(t)) return "alert";
+  if (/crisis event/i.test(t)) return "worse";
+  if (/^Event check/i.test(t)) return "quiet";
+  if (/Opportunity/i.test(t)) return "lucky";
+  if (/Encounter|presence/i.test(t)) return "hidden";
+  if (/objective/i.test(t)) return "closer";
+  if (/[Aa]ll(y|ies)/.test(t)) return "help";
+  if (/social scene/i.test(t)) return "social";
+  if (/timer/i.test(t)) return "clockCloser";
+  return "any";
 }
+
+/** A roll in words; the dice are drawn under it, so they are not repeated as numbers. */
+function plainText(e) {
+  if (e.kind !== "roll" || !e.detail?.dice?.length || e.detail.sixes === undefined) return e.text || "";
+  const what = (e.text || "").split(" — ")[0].replace(/ roll$/, "");
+  return `${what}: ${e.detail.sixes > 1 ? "it worked, better than planned" : e.detail.sixes ? "it worked" : "no 6, so it did not work"}.`;
+}
+
+/** One question to write to. App copy only — no rules text is changed. */
+const promptFor = (entry) => (entry?.kind === "note" ? "And then?" : momentFor(tagFor(entry)).q);
 
 /* ---------------------------------------------------------------- choices */
 
@@ -119,16 +133,20 @@ function fightChoices(combat, mounts) {
   // The fight is decided when one side has nobody standing: say so, and make ending it the move.
   if (!standing("adversary").length || !standing("heroes").length) {
     const won = !standing("adversary").length;
-    return [choice(won ? "The fight is won — end the scene" : "Your side is down — end the scene", () => combatActions.end(mounts.combat),
-      { primary: true, key: "end-fight", ico: won ? "check" : "alert", hint: won ? "Recover Health equal to STRENGTH; the timers roll next." : "Then see to the broken: rally or stabilise." })];
+    return [choice(won ? "The fight is won: carry on" : "Your side is down: carry on", () => combatActions.end(mounts.combat, { decided: true }),
+      { primary: true, key: "end-fight", ico: won ? "check" : "alert", hint: won ? "Get your breath back." : "Not the end. See where your hero wakes up." })];
   }
   if (!up) {
-    list.push(choice("Next round", () => combatActions.nextRound(mounts.combat), { primary: true, key: "next-round", ico: "play", hint: "Draw new initiative cards." }));
+    list.push(choice("Next round", () => combatActions.nextRound(mounts.combat), { primary: true, key: "next-round", ico: "play", hint: "Everyone gets another turn." }));
   } else {
     const blocked = attackBlockedReason(combat, up);
     const hero = up.side === "hero";
-    if (!blocked) list.push(choice(`${up.name} attacks`, () => combatActions.attack(up.id, mounts.combat),
-      { primary: true, key: "attack", ico: "attack", hint: hero ? "Pick the target; defences are declared before the dice." : "Roll for them; you decide how your hero defends." }));
+    if (!blocked && hero) list.push(choice(`${up.name} attacks`, () => combatActions.attack(up.id, mounts.combat),
+      { primary: true, key: "attack", ico: "attack", hint: "Your turn. Pick how, then the dice roll." }));
+    else if (!blocked) list.push(
+      choice(`Let the app play ${up.name}'s turn`, () => combatActions.auto(up.id, mounts.combat),
+        { primary: true, key: "attack", ico: "die", hint: "It attacks. You choose how your hero defends." }),
+      choice(`I choose what ${up.name} does`, () => combatActions.attack(up.id, mounts.combat), { key: "attack-mine", ico: "attack" }));
     const c = hero && up.refId ? Store.getCharacter?.(up.refId) || Store.activeCharacter() : null;
     if (hero && c && (c.powers || []).length) {
       list.push(choice("Use a power", async () => {
@@ -140,10 +158,10 @@ function fightChoices(combat, mounts) {
         usePower(c, c.powers[pick]);
       }, { key: "power", ico: "burst" }));
     }
-    list.push(choice(hero ? "Hold back" : `${up.name} holds back`, () => {
+    list.push(choice(hero ? "Wait this turn" : `${up.name} waits`, () => {
       const cbt = Store.getCombat();
       const me = cbt?.combatants.find((x) => x.id === up.id);
-      if (me) { me.acted = true; Store.saveCombat(cbt); Journal.record({ kind: "state", text: `${up.name} holds back this turn.` }); }
+      if (me) { me.acted = true; Store.saveCombat(cbt); Journal.record({ kind: "state", text: `${up.name} waits this turn.`, detail: { tag: "hold" } }); }
     }, { key: "pass", ico: "clock" }));
   }
   list.push(choice("End the fight", () => combatActions.end(mounts.combat), { key: "end-fight", ico: "close" }));
@@ -154,27 +172,33 @@ function loopChoices(mounts) {
   const step = soloActions.step();
   const b = mounts.board;
   const S = soloActions;
-  if (step === 0) return [choice("Sound the crisis alert", () => S.alert(b), { primary: true, key: "alert", ico: "alert", hint: "The threat tables roll tonight's emergency." })];
-  if (step === 1) return [choice("Make an event check", () => S.eventCheck(b), { primary: true, key: "event", ico: "die", hint: "Does it escalate, hold, or open up?" }),
-    choice("Ask the oracle", () => S.oracle(b), { key: "oracle", ico: "oracle", hint: "A yes/no question." })];
-  if (step === 2) return [choice("Take on the crisis", () => S.engage(b), { primary: true, key: "engage", ico: "target", hint: "Starts its crisis timer." }),
+  if (step === 0) return [choice("Sound the crisis alert", () => S.alert(b), { primary: true, key: "alert", ico: "alert", hint: "Find out what tonight's trouble is." })];
+  if (step === 1) return [choice("Make an event check", () => S.eventCheck(b), { primary: true, key: "event", ico: "die", hint: "See if it gets worse before you get there." }),
+    choice("Ask the dice a question", () => S.oracle(b), { key: "oracle", ico: "oracle", hint: "Ask a yes / no question about the story." })];
+  if (step === 2) return [choice("Take on the crisis", () => S.engage(b), { primary: true, key: "engage", ico: "target", hint: "Your hero steps in. The danger starts getting closer." }),
     choice("Another event check", () => S.eventCheck(b), { key: "event", ico: "die" }),
-    choice("Ask the oracle", () => S.oracle(b), { key: "oracle", ico: "oracle", hint: "A yes/no question." })];
+    choice("Ask the dice a question", () => S.oracle(b), { key: "oracle", ico: "oracle", hint: "Ask a yes / no question about the story." })];
   if (step === 3) {
     const list = [];
-    if (S.encounterWaiting()) list.push(choice("Deal with what's out there", () => openBoard("solo-encounter"), { primary: true, key: "encounter", ico: "hazard", hint: "The encounter is waiting on its next step." }));
-    if ((S.state().objectives || []).some((o) => o.status === "reached")) list.push(choice("Claim the karma", () => S.claim(b), { primary: !list.length, key: "claim", ico: "check", hint: "An objective was reached." }));
+    const now = S.state();
+    // A fight took time: what the danger did meanwhile comes first, as a card instead of a message
+    // naming a move that is not on the screen.
+    if (now.fightOver) list.push(choice("See what the danger did meanwhile", () => S.move(b, "fight"), { primary: true, key: "meanwhile", ico: "clock", hint: "The fight took time." }));
+    // The danger has struck and nothing else is counting down: play goes on from here.
+    else if (!(now.timers || []).length) list.push(choice("See what happens next", () => S.eventCheck(b), { primary: true, key: "event", ico: "die", hint: "This danger has struck. Find out if new trouble comes." }));
+    if (S.encounterWaiting()) list.push(choice("Deal with what's out there", () => openBoard("solo-encounter"), { primary: !list.length, key: "encounter", ico: "hazard", hint: "Somebody is here." }));
+    if ((S.state().objectives || []).some((o) => o.status === "reached")) list.push(choice("Claim the karma", () => S.claim(b), { primary: !list.length, key: "claim", ico: "check", hint: "You reached your goal. Karma makes your hero better." }));
     list.push(
-      choice("Move somewhere new", () => S.move(b, "zone"), { primary: !list.length, key: "zone", ico: "map", hint: "Encounter check and crisis timers." }),
-      choice("Search or work at it", () => S.move(b, "search"), { key: "search", ico: "clock", hint: "Takes time: crisis timers at +1 die." }),
-      choice("Try something risky", () => S.move(b, "risky"), { key: "risky", ico: "die", hint: "Pick the attribute and roll." }),
-      choice("Start a fight", () => S.move(b, "brawl"), { key: "brawl", ico: "attack", hint: "Pick the enemy; the fight plays out here." }));
+      choice("Move somewhere new", () => S.move(b, "zone"), { primary: !list.length, key: "zone", ico: "map", hint: "Go to another place. Time passes." }),
+      choice("Search or work at it", () => S.move(b, "search"), { key: "search", ico: "clock", hint: "Stay here and look, wait or fix. Takes longer." }),
+      choice("Try something risky", () => S.move(b, "risky"), { key: "risky", ico: "die", hint: "Roll dice to see if it works." }),
+      choice("Start a fight", () => S.move(b, "brawl"), { key: "brawl", ico: "attack", hint: "Pick the enemy. It plays out here." }));
     return list.slice(0, 4);
   }
-  if (step === 4) return [choice("Play a social scene", () => S.social(b), { primary: true, key: "social", ico: "hero", hint: "Recover Resolve equal to PRESENCE." }),
-    choice("Ask the oracle", () => S.oracle(b), { key: "oracle", ico: "oracle", hint: "A yes/no question." })];
-  return [choice("Head home", () => S.home(b), { primary: true, key: "home", ico: "home", hint: "Rest, recover and bank karma." }),
-    choice("Stop for tonight", () => S.stop(b), { key: "stop", ico: "clock", hint: "Keep the crisis for next time." })];
+  if (step === 4) return [choice("Play a quiet scene", () => S.social(b), { primary: true, key: "social", ico: "hero", hint: "Rest, talk to someone, recover." }),
+    choice("Ask the dice a question", () => S.oracle(b), { key: "oracle", ico: "oracle", hint: "Ask a yes / no question about the story." })];
+  return [choice("Head home", () => S.home(b), { primary: true, key: "home", ico: "home", hint: "Rest, heal fully, and end the issue." }),
+    choice("Stop for tonight", () => S.stop(b), { key: "stop", ico: "clock", hint: "Saves everything. Carry on next time." })];
 }
 
 /* ---------------------------------------------------------------- drawers: board, backlog, menu */
@@ -225,8 +249,9 @@ function beatEl(e) {
   return el("article", { class: `beat beat-${e.kind}${e.kind === "roll" ? (sixes ? " ok" : " miss") : ""}`, "data-bot": "beat", "data-bot-kind": e.kind },
     el("span", { class: "beat-ico", "aria-hidden": "true" }, icon(ico, { size: 14 })),
     el("div", { class: "beat-main" },
-      el("p", { class: e.kind === "note" ? "jr-text written" : "jr-text", text: e.text }),
+      el("p", { class: e.kind === "note" ? "jr-text written" : "jr-text", text: plainText(e) }),
       e.kind === "roll" && e.detail?.dice?.length ? diceRow(e.detail.dice) : null,
+      e.detail?.fine ? el("p", { class: "muted small fine", text: e.detail.fine }) : null,
       e.note ? el("p", { class: "jr-note", text: e.note }) : null));
 }
 
@@ -234,16 +259,17 @@ function beatEl(e) {
 
 /** Which picture, and which mood, a beat is drawn with. Decorative: the caption carries the content. */
 function sceneLook(e, hero) {
-  const t = e?.text || "";
+  const tag = tagFor(e);
   const colour = roleColour(hero.identity.role);
   if (!e) return { mood: "calm", art: [skyline(), el("span", { class: "vn-figure" }, heroFigure(colour))] };
   if (e.kind === "note") return { mood: "calm", art: [skyline(), el("span", { class: "vn-figure" }, heroFigure(colour))] };
   if (e.kind === "roll") return { mood: e.detail?.sixes ? "good" : "grim", art: [skyline(), el("span", { class: "vn-burst" }, icon("burst", { size: 160 }))] };
+  if (tag === "fightLost" || tag === "heroDown") return { mood: "grim", art: [skyline(), el("span", { class: "vn-figure" }, heroFigure(colour))] };
+  if (["foeHurt", "foeDown", "heroSafe", "foeMiss", "fightWon", "closedCrisis", "lucky", "closer", "reached"].includes(tag)) return { mood: "good", art: [skyline(), el("span", { class: "vn-figure" }, heroFigure(colour))] };
   if (e.kind === "state") return { mood: "danger", art: [skyline(), el("span", { class: "vn-mask" }, villainMask())] };
   if (e.kind === "lifecycle") return { mood: "calm", art: [el("span", { class: "vn-hq" }, headquarters())] };
-  if (/Encounter|presence|spotted/i.test(t)) return { mood: "grim", art: [el("span", { class: "vn-radar" }, radar(3))] };
-  if (/Opportunity/i.test(t)) return { mood: "good", art: [skyline(), el("span", { class: "vn-figure" }, heroFigure(colour))] };
-  if (/alert|Crisis event|fired|NOW/i.test(t)) return { mood: "danger", art: [skyline(), el("span", { class: "vn-mask" }, villainMask())] };
+  if (tag === "hidden") return { mood: "grim", art: [el("span", { class: "vn-radar" }, radar(3))] };
+  if (["alert", "worse", "strikes", "fight"].includes(tag)) return { mood: "danger", art: [skyline(), el("span", { class: "vn-mask" }, villainMask())] };
   return { mood: "night", art: [skyline()] };
 }
 
@@ -263,12 +289,6 @@ function typeIn(p, text) {
   typer = { id, done };
 }
 function finishTyping() { if (typer) { clearInterval(typer.id); typer.done(); typer = null; } }
-
-function issueNumber(sessionId) {
-  const all = Journal.listSessions().slice().reverse();          // oldest first
-  const i = all.findIndex((s) => s.id === sessionId);
-  return i >= 0 ? i + 1 : all.length + 1;
-}
 
 function sceneEl(e, hero, { animate }) {
   const look = sceneLook(e, hero);
@@ -292,44 +312,98 @@ function sceneEl(e, hero, { animate }) {
     const owner = left && st.heroId ? Store.getCharacter?.(st.heroId) : null;
     // Element.append prints a null child as the word "null"; only real nodes go in.
     card.append(...[
-      el("p", { class: "story-kicker", text: `Issue #${issueNumber(null)}${left ? "" : live ? " · in progress" : ""}` }),
+      el("p", { class: "story-kicker", text: `Issue #${Journal.issueNumber(null, { carryOn: !left && soloActions.unfinished() })}${left ? "" : live ? " · in progress" : ""}` }),
       el("h2", { class: "vn-title", text: hero.identity.heroName || hero.identity.realName || "Your hero" }),
       live ? el("p", { class: "vn-text", text: left
         ? `A crisis is still on the board from ${owner ? `${owner.identity.heroName || "another hero"}'s game` : "earlier play"}: ${live}`
         : `The crisis: ${live}` }) : null,
-      left ? el("p", { class: "vn-text vn-hint", text: "Take it on, or clear it and sound a fresh alert." })
-        : live ? el("p", { class: "vn-text vn-hint", text: "Pick a move below to carry on." })
+      left ? el("p", { class: "vn-text vn-hint", text: "Take it on, or clear it and start with new trouble." })
+        : live ? el("p", { class: "vn-text vn-hint", text: "Pick a card below to carry on." })
         : prev ? el("p", { class: "vn-text", text: `Previously… ${prev.text}` })
-          : el("p", { class: "vn-text", text: "Tonight's emergency is one tap away." })].filter(Boolean));
+          : el("p", { class: "vn-text", text: "The app rolls the dice and throws trouble at you. You say what happens." }),
+      live || prev ? null : el("p", { class: "vn-text vn-hint", text: "Press the yellow card to find out what tonight's trouble is." })].filter(Boolean));
   } else {
-    const kicker = { note: "You", roll: e.detail?.sixes ? "Success" : "No luck", state: "Ouch", lifecycle: "Scene", solo: "Meanwhile…" }[e.kind] || "Meanwhile…";
+    const kicker = momentFor(tagFor(e)).kicker || { note: "You", roll: e.detail?.sixes ? "Success" : "No luck", state: "The fight", lifecycle: "Scene", solo: "Meanwhile…" }[e.kind] || "Meanwhile…";
     const p = el("p", { class: e.kind === "note" ? "vn-text written" : "vn-text" });
     card.append(el("p", { class: "story-kicker", text: kicker }), p);
     if (e.kind === "roll" && e.detail?.dice?.length) card.append(diceRow(e.detail.dice));
+    if (e.detail?.fine) card.append(el("p", { class: "vn-fine", text: e.detail.fine }));
     if (e.note) card.append(el("p", { class: "vn-text written vn-note", text: e.note }));
-    if (animate) typeIn(p, e.text || ""); else p.textContent = e.text || "";
+    if (animate) typeIn(p, plainText(e)); else p.textContent = plainText(e);
   }
   scene.append(card);
   scene.addEventListener("click", finishTyping);
   return scene;
 }
 
-/** Issue #N complete: the beat count, the karma the hero now holds, and the way on. */
+/**
+ * The end of a sitting. A finished issue gets its ending; a sitting stopped part way is not one, so
+ * it says "to be continued", that it is saved, and offers to keep playing — never "complete".
+ */
 function splashEl(hero, sessionId) {
-  const n = issueNumber(sessionId);
+  const n = Journal.issueNumber(sessionId);
   const beats = Journal.load().entries.filter((x) => x.sessionId === sessionId).length;
-  return el("section", { class: "vn-scene vn-splash mood-good enter", "aria-label": `Issue ${n} complete` },
-    el("div", { class: "vn-art", "aria-hidden": "true" }, skyline(), el("span", { class: "vn-burst" }, icon("burst", { size: 220 }))),
+  const paused = soloActions.unfinished();
+  const st = soloActions.state();
+  const what = (st.alertParts?.headline || st.alert || "").replace(/\.$/, "");
+  const leave = el("a", { class: "btn ghost", href: "#/home" }, "Leave to the title screen");
+  return el("section", { class: `vn-scene vn-splash mood-${paused ? "calm" : "good"} enter`, "aria-label": paused ? `Issue ${n}, to be continued` : `Issue ${n} complete`, "data-bot": "splash", "data-bot-kind": paused ? "paused" : "complete" },
+    el("div", { class: "vn-art", "aria-hidden": "true" }, skyline(), paused ? null : el("span", { class: "vn-burst" }, icon("burst", { size: 220 }))),
     el("div", { class: "vn-caption" },
-      el("p", { class: "story-kicker", text: "The end… for now" }),
-      el("h2", { class: "vn-title", text: `Issue #${n} complete` }),
-      el("div", { class: "vn-tally" },
-        el("span", {}, el("strong", { text: String(beats) }), el("small", { text: "beats" })),
-        el("span", {}, el("strong", { text: String(hero.state.karma) }), el("small", { text: "karma" })),
-        el("span", {}, el("strong", { text: String(crisisNow().level) }), el("small", { text: "crisis" }))),
+      el("p", { class: "story-kicker", text: paused ? "To be continued" : "The end… for now" }),
+      el("h2", { class: "vn-title", text: paused ? "Saved" : `Issue #${n} complete` }),
+      el("p", { class: "vn-text", text: paused
+        ? `You can close the app. ${what ? `The crisis is waiting for you: ${what}.` : "The crisis is over; your hero still has to get home."}`
+        : "Saved. You can close the app." }),
+      paused ? null : el("div", { class: "vn-tally" },
+        el("span", {}, el("strong", { text: String(beats) }), el("small", { text: "moments" })),
+        el("span", {}, el("strong", { text: String(hero.state.karma) }), el("small", { text: "karma to spend" }))),
       el("div", { class: "vn-splash-actions" },
-        el("button", { class: "btn primary big", "data-choice": "next-issue", "data-bot": "next-issue", onclick: () => { splash = null; schedule(); } }, "Next issue"),
-        el("a", { class: "btn ghost", href: "#/journal" }, "Read this issue"))));
+        paused
+          ? el("button", { class: "btn primary big", "data-choice": "keep-playing", "data-bot": "next-issue", onclick: () => { splash = null; Journal.reopenSession(sessionId); soloActions.resume(); schedule(); } }, "Keep playing")
+          : el("button", { class: "btn primary big", "data-choice": "next-issue", "data-bot": "next-issue", onclick: () => { splash = null; schedule(); } }, "Next issue"),
+        el("a", { class: "btn ghost", href: `#/journal/${sessionId}` }, "Read this issue"), leave)));
+}
+
+/** What the numbers along the top mean, one plain line each. */
+function explainNumbers() {
+  const row = (name, text) => el("p", {}, el("strong", { text: `${name}: ` }), text);
+  modal({ title: "What do these numbers mean?", size: "help-sheet",
+    body: el("div", {},
+      row("Health", "how much hurt your hero can take. At 0 they are knocked out."),
+      row("Resolve", "your hero's staying power. You spend it to try a failed roll again. At 0 there are no second tries."),
+      row("Crisis dial", "how bad tonight has got, from 0 to 10. Higher means harder."),
+      row("Step", "how far through tonight's story you are: 1 the alert, 2 does it get worse, 3 step in, 4 deal with it, 5 a quiet scene, 6 home."),
+      row("Round", "in a fight, everyone gets one turn each round.")),
+    actions: [{ label: "Got it", variant: "primary" }] });
+}
+
+/** In a fight: who you are fighting and how much they have left. */
+function foesEl(combat) {
+  const foes = combat.combatants.filter((c) => c.side === "adversary");
+  if (!foes.length) return null;
+  return el("div", { class: "vn-foes", "aria-label": "Who you are fighting" }, ...foes.map((c) => el("span", { class: `vn-foe ${c.health > 0 ? "" : "down"}` },
+    el("span", { class: "vn-foe-name", text: c.name }),
+    el("span", { class: "vn-bar", "aria-hidden": "true" }, el("span", { style: `width:${c.maxHealth ? Math.max(0, Math.min(100, (100 * c.health) / c.maxHealth)) : 0}%` })),
+    el("strong", { text: c.health > 0 ? `${c.health} of ${c.maxHealth}` : "down" }))));
+}
+
+/** The goal, always in sight while the crisis runs, with the one button that moves it. */
+function goalEl(st, run, mounts) {
+  const o = (st.objectives || []).find((x) => x.status !== "reached") || (st.objectives || [])[0];
+  const more = (st.objectives || []).filter((x) => x.status !== "reached").length - 1;
+  if (!o) return el("div", { class: "vn-goal none" },
+    el("span", { class: "vn-goal-text", text: "No goal yet. Reaching one earns karma." }),
+    el("button", { class: "btn tiny", "data-bot": "goal-set", onclick: () => run(() => soloActions.goal(mounts.board)) }, "Set a goal"));
+  const ladder = OBJECTIVE_TIMER.ladder;
+  const at = Math.max(0, ladder.findIndex((l) => l.key === o.status)), end = ladder.length - 1;
+  const left = end - at;
+  return el("div", { class: "vn-goal" },
+    el("span", { class: "vn-goal-text" }, el("strong", { text: "Your goal: " }), o.name.replace(/\.$/, "") + (more > 0 ? ` (and ${more} more)` : "")),
+    el("span", { class: "vn-goal-steps" },
+      el("span", { class: "vn-pips", "aria-hidden": "true" }, ...Array.from({ length: end }, (_, i) => el("i", { class: i < at ? "on" : "" }))),
+      el("small", { text: left ? `${left} step${left === 1 ? "" : "s"} to go` : "Reached!" })),
+    left ? el("button", { class: "btn tiny", "data-bot": "goal-move", onclick: () => run(() => soloActions.move(mounts.board, "milestone")) }, "I got closer to my goal") : null);
 }
 
 /* ---------------------------------------------------------------- render */
@@ -362,12 +436,13 @@ export function renderStory(mount, { keepScroll = false } = {}) {
   watchedSession = open?.id || null;
   const mine = (e) => !e.characterId || e.characterId === hero.id;
   const list = open ? j.entries.filter((e) => e.sessionId === open.id && mine(e)).sort((a, b) => (a.seq || 0) - (b.seq || 0)) : [];
-  const latest = list[list.length - 1] || null;
+  const latest = list.slice().reverse().find((e) => !e.detail?.minor) || null;
 
   // ---- HUD: the hero's tracks, the crisis dial, where you are, the menu. A change pulses.
   const status = { level: cn.level, step, timers: (st.timers || []).length, round: fighting ? combat.round : 0, health: hero.state.health, resolve: hero.state.resolve };
   const changed = (k) => last && last[k] !== status[k] ? "pulse" : "";
-  const meter = (k, label, now, max) => el("span", { class: `vn-meter ${k} ${changed(k)}`, role: "img", "aria-label": `${label} ${now} of ${max}` },
+  const meter = (k, label, now, max) => el("span", { class: `vn-meter ${k} ${changed(k)}`, role: "button", tabindex: "0", title: `What is ${label}?`, "aria-label": `${label} ${now} of ${max}. What is this?`, onclick: explainNumbers,
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); explainNumbers(); } } },
     el("small", { text: label }),
     el("span", { class: "vn-bar" }, el("span", { style: `width:${max ? Math.max(0, Math.min(100, (100 * now) / max)) : 0}%` })),
     el("strong", { text: `${now}` }));
@@ -381,8 +456,8 @@ export function renderStory(mount, { keepScroll = false } = {}) {
     meter("health", "Health", hero.state.health, sum.maxHealth),
     meter("resolve", "Resolve", hero.state.resolve, sum.maxResolve),
     el("span", { class: `story-dial ${changed("level")}` }, crisisDial(cn.level, `Crisis level ${cn.level} of 10`)),
-    el("span", { class: `story-stat ${changed("step")}` }, el("small", { text: fighting ? "Fight" : `Crisis ${cn.level}` }),
-      el("strong", { text: fighting ? `Rd ${combat.round}` : `${step + 1}/6` })),
+    el("span", { class: `story-stat ${changed("step")}` }, el("small", { text: fighting ? "Round" : "Step" }),
+      el("strong", { text: fighting ? `${combat.round}` : `${step + 1}/6` })),
     el("button", { class: "icon-btn vn-menu-btn", "data-bot": "menu", "aria-label": "Menu", "aria-expanded": sheetOpen === "vn-menu" ? "true" : "false", "aria-controls": "vn-menu", onclick: () => toggleSheet("vn-menu") }, icon("more", { size: 20 })));
   const hit = last && hero.state.health < (lastHealth ?? hero.state.health);
   last = status;
@@ -397,20 +472,22 @@ export function renderStory(mount, { keepScroll = false } = {}) {
     el("div", { class: "story-pending" }, ...pending));
 
   // ---- the balloon: what does your hero do? Tap to write; never required.
-  const q = open || !(st.alert || st.alertParts) ? promptFor(open ? latest : null) : "Where is your hero right now, and what are they doing?";
+  const tag = open || !(st.alert || st.alertParts) ? tagFor(open ? latest : null) : "carryOn";
+  const q = tag === "carryOn" ? momentFor(tag).q : promptFor(open ? latest : null);
   const ta = el("textarea", { class: "input story-text", rows: "3", placeholder: q, "aria-label": q, "data-bot": "story-text" });
   ta.value = draft;
   ta.addEventListener("input", () => { draft = ta.value; });
   const saveNote = () => {
     const text = ta.value.trim();
     if (!text) return;
-    if (!Journal.openSession()) Journal.startSession("", hero.id);
+    if (!Journal.openSession()) soloActions.openSitting(hero.id);
     Journal.addNote(text, hero.id);
     draft = ""; writing = false;
   };
   ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveNote(); } });
   const write = el("div", { class: `story-write ${writing ? "open" : ""}`, id: "vn-write" },
     el("label", { class: "story-q", text: q }), ta,
+    ideaChips(tag, { onPick: (text) => { ta.value = ta.value.trim() ? `${ta.value.trim()} ${text}` : text; draft = ta.value; ta.focus(); }, lead: "Anything goes, and you can skip it. Need an idea? Tap one:" }),
     el("div", { class: "row-actions" },
       el("button", { class: "btn tiny primary", "data-bot": "write-it", onclick: saveNote }, icon("pen", { size: 14 }), " Write it"),
       el("button", { class: "btn tiny ghost", onclick: () => { writing = false; write.classList.remove("open"); } }, "Not now")));
@@ -426,17 +503,23 @@ export function renderStory(mount, { keepScroll = false } = {}) {
   const leftover = !fighting && !open && soloActions.leftover(hero);
   const opts = fighting ? fightChoices(combat, mounts)
     : leftover ? [
-      choice("Start fresh", () => soloActions.startFresh(), { primary: true, key: "fresh", ico: "alert", hint: "Clear the board; then sound tonight's alert." }),
+      choice("Start fresh", () => soloActions.startFresh(), { primary: true, key: "fresh", ico: "alert", hint: "Clear the old trouble and begin with new." }),
       choice("Take it on", () => soloActions.adopt(hero), { key: "adopt", ico: "target", hint: "Carry on with this crisis as your hero's." })]
     : loopChoices(mounts);
   const run = async (fn) => { closeSheets(); try { await fn(); } catch (err) { console.error(err); showToast(String(err.message || err), { variant: "danger" }); } schedule(); };
   const up = fighting ? currentTurn(combat) : null;
   const choices = el("nav", { class: "story-choices", "aria-label": "What happens next" },
-    el("p", { class: "story-kicker", text: fighting ? `Round ${combat.round} — ${up?.name ? `${up.name} acts` : "everyone has acted"}` : "What happens next?" }),
+    el("p", { class: "story-kicker", text: fighting ? `Round ${combat.round} — ${up?.name ? `${up.name}'s turn` : "everyone has had a turn"}` : "What happens next?" }),
     ...opts.map((o) => el("button", { class: `story-choice ${o.primary ? "primary" : ""}`, "data-choice": o.key, "data-bot": "story-choice", "data-bot-key": o.key, "data-bot-primary": o.primary ? "1" : null, title: o.hint || o.label,
       "aria-description": o.hint || null, onclick: () => run(o.run) },
       el("span", { class: "choice-ico", "aria-hidden": "true" }, icon(o.ico, { size: 26 })),
-      el("strong", { text: o.label }))));
+      el("span", { class: "story-choice-text" }, el("strong", { text: o.label }), o.hint ? el("small", { text: o.hint }) : null))));
+  const crisisOn = !fighting && !leftover && !!st.alert;
+  const goal = crisisOn && step === 3 ? goalEl(st, run, mounts) : null;
+  // How a crisis ends is the player's call, so the button that says so stays in sight.
+  const finish = crisisOn && (step === 3 || (step === 2 && st.struck))
+    ? el("button", { class: "btn ghost story-finish", "data-choice": "resolve", "data-bot": "story-finish", onclick: () => run(() => soloActions.resolve(boardMount)) },
+      icon("check", { size: 18 }), el("span", {}, el("strong", { text: "The danger is dealt with: close the crisis" }), el("small", { text: "You decide when: once your story says it is over." }))) : null;
 
   // ---- the menu: everything that is not the next move.
   // A menu item that opens another sheet or the board keeps the screen as it is; one that runs a
@@ -453,13 +536,12 @@ export function renderStory(mount, { keepScroll = false } = {}) {
       menuItem("Which dice do I roll?", "die", () => openAttributeGuide()),
       fighting ? null : menuItem("Something else…", "question", () => soloActions.move(boardMount), { "data-choice": "else" }),
       !fighting && st.alert ? menuItem("Start a fresh crisis", "alert", async () => {
-        if (await confirmModal("Clear the crisis board — the alert, timers, crises and crisis level — and start again? Your journal is kept, and Undo brings the board back.",
+        if (await confirmModal("Throw away the trouble you are in now and begin with something new? What you wrote is kept, and you can undo this straight after.",
           { title: "Start a fresh crisis", confirmLabel: "Clear the board", variant: "warn" })) soloActions.startFresh();
       }, { "data-choice": "fresh-menu" }) : null,
-      !fighting && step === 3 && st.alert ? menuItem("Resolve the crisis", "check", () => soloActions.resolve(boardMount), { "data-choice": "resolve" }) : null,
       !fighting && soloActions.inSession() && step !== 5 ? menuItem("Stop for tonight", "clock", () => soloActions.stop(boardMount), { "data-choice": "stop" }) : null,
       menuItem("My hero", "hero", () => { location.hash = "#/sheet"; }),
-      menuItem("How do I play?", "learn", () => { setLearnTab("walkthrough"); location.hash = "#/learn"; }),
+      menuItem("How do I play?", "learn", () => howToPlay()),
       menuItem("Leave to the title screen", "home", () => { location.hash = "#/home"; })));
 
   // ---- the backlog: the open session, one beat per entry — the journal as it is being written.
@@ -480,7 +562,7 @@ export function renderStory(mount, { keepScroll = false } = {}) {
     onclick: () => (boardOpen ? closeBoard() : openBoard()) }, icon("map", { size: 16 }), el("span", { class: "sr-only", text: "Board" })), strip.lastElementChild);
 
   const root = el("div", { class: `story vn${hit && !motionOff() ? " vn-hit" : ""}` },
-    el("div", { class: "story-main" }, strip, stage, splash ? null : balloon, splash ? null : write, splash ? null : choices),
+    el("div", { class: "story-main" }, strip, fighting ? foesEl(combat) : null, stage, splash ? null : balloon, splash ? null : write, splash ? null : goal, splash ? null : choices, splash ? null : finish),
     board, menu, backlog);
   mount.append(root);
   if (hit && !motionOff()) setTimeout(() => root.classList.remove("vn-hit"), 450);

@@ -3,6 +3,7 @@
    up, runs the board and the adversaries; each player makes a hero, takes their own turns, and
    runs their own hero's scene and session bundles (the app's bundles act on the active hero). */
 const F = require("./flows");
+const { PUSH_LABEL } = F;
 const R = require("./referee");
 
 const wait = F.wait;
@@ -308,7 +309,7 @@ async function invariants(ctx) {
   const v = R.vitals(h);
   await ctx.verify(null, "vitals-bounds", v.filter((x) => /Health|Resolve/.test(x.message)));
   await ctx.verify(null, "karma-floor", v.filter((x) => /Karma/.test(x.message)));
-  if (R.num(h.resolve) === 0) await ctx.verify(null, "stressed-out", (await ctx.screen.has("dialog-action", { label: "Push the roll" })) ? [{ type: "rules", message: "Stressed out (0 Resolve) but a push is offered" }] : []);
+  if (R.num(h.resolve) === 0) await ctx.verify(null, "stressed-out", (await ctx.screen.has("dialog-action", { label: PUSH_LABEL })) ? [{ type: "rules", message: "Stressed out (0 Resolve) but a push is offered" }] : []);
   return [];
 }
 

@@ -35,12 +35,13 @@ const story = (u) => go(u, "story");
 const event = async (u, two) => { await story(u); await faces(u, [...two, 3, 4, 3, 4, 3, 4, 3, 4]); await press(u, "Make an event check"); };
 const quiet = async (u) => { await event(u, [3, 3]); await faces(u, []); };
 const engage = async (u) => { await quiet(u); await press(u, "Take on a crisis"); };
-const objective = async (u) => { await engage(u); await steps(u, "Soon", "Set an objective"); };
+const objective = async (u) => { await engage(u); await press(u, "Soon"); };
 const named = async (u) => { await objective(u); await u.type("prompt-input", "Find out who is behind this"); await press(u, "OK"); };
-const company = async (u) => { await named(u); await press(u, "Near"); };
-const playing = async (u) => { await company(u); await steps(u, "Just me", "Got it"); };   // loop step 4
+const playing = async (u) => { await named(u); await press(u, "Near"); };   // loop step 4
 const roll = async (u, list) => { await playing(u); await steps(u, "Try something risky", "INTUITION"); await faces(u, list); await press(u, "Roll INTUITION"); };
-const milestone = async (u, list) => { await playing(u); await menu(u, "Something else"); await faces(u, list); await press(u, "Something moved my objective"); };
+const closer = async (u, list) => { await faces(u, list); await press(u, "I got closer to my goal"); };
+const milestone = async (u, list) => { await playing(u); await closer(u, list); };
+const reached = async (u) => { await milestone(u, [6, 2, 4, 5, 3, 3, 3, 3]); for (let i = 0; i < 2; i++) { await press(u, "OK"); await closer(u, [6, ...all(3)]); } };
 const foes = async (u) => { await playing(u); await steps(u, "Start a fight", "No Just me"); };
 const heroTurn = async (u) => { await faces(u, []); await foes(u); await press(u, "Covert Operative"); await order(u, "hero"); };
 /** Give the named side the first card, whatever was dealt: the fight's order is luck, the screen is not. */
@@ -55,7 +56,7 @@ async function order(u, side) {
 const foeTurn = async (u) => { await faces(u, []); await foes(u); await press(u, "Covert Operative"); await order(u, "foe"); };
 const heroHits = async (u, list) => { await heroTurn(u); await press(u, "Parable attacks".replace("Parable", await heroName(u))); await press(u, "Slugfest"); await press(u, "Weapon", { optional: true }); await faces(u, list); await press(u, "No defence"); await press(u, "No, just", { optional: true }); };
 const heroName = (u) => u.eval(() => document.querySelector("[data-bot=hero-vitals]").dataset.botHero);
-const foeHits = async (u, list) => { await foeTurn(u); await steps(u, "Covert Operative attacks", "Slugfest"); await faces(u, list); await press(u, "No defence"); };
+const foeHits = async (u, list) => { await foeTurn(u); await press(u, "Let the app play"); await faces(u, list); await press(u, "No defence"); };
 /** The foe hits until the hero is down (a Rognarr hits hard enough to get past any armour): the app's own damage, blow by blow. */
 async function broken(u) {
   await faces(u, []); await foes(u); await press(u, "Rognarr"); await order(u, "foe");
@@ -63,17 +64,17 @@ async function broken(u) {
     const h = +(await u.read("hero-vitals")).health;
     if (h <= 0) return;
     if (await press(u, "Next round", { optional: true })) continue;
-    if (await press(u, "Rognarr attacks", { optional: true })) {
-      await press(u, "Slugfest"); await faces(u, [...all(6)].slice(0, 5).concat(1)); await press(u, "No defence");
-      await press(u, "Apply"); await press(u, "Done", { optional: true }); continue;
+    if (await press(u, "Let the app play", { optional: true })) {
+      await faces(u, [...all(6)].slice(0, 5).concat(1)); await press(u, "No defence");
+      await press(u, "Apply", { optional: true }) || await press(u, "Carry on"); continue;
     }
-    if (await press(u, `${await heroName(u)} holds back`, { optional: true }) || await press(u, "Hold back", { optional: true })) continue;
+    if (await press(u, `${await heroName(u)} waits`, { optional: true }) || await press(u, "Wait this turn", { optional: true })) continue;
     break;
   }
 }
-const resolveAsk = async (u) => { await playing(u); await menu(u, "Resolve the crisis"); };
-const resolved = async (u) => { await resolveAsk(u); await press(u, "Resolve"); };
-const socialDone = async (u) => { await resolved(u); await steps(u, "Play a social scene", "A brief scene", "Done"); };
+const resolveAsk = async (u) => { await playing(u); await press(u, "The danger is dealt with"); };
+const resolved = async (u) => { await resolveAsk(u); await press(u, "Close the crisis"); };
+const socialDone = async (u) => { await resolved(u); await steps(u, "Play a quiet scene", "A brief scene", "Done"); };
 const homeAsk = async (u) => { await socialDone(u); await press(u, "Head home"); };
 const closed = async (u) => { await homeAsk(u); await press(u, "Rest and recover"); };
 const ended = async (u) => { await closed(u); await press(u, "Later", { optional: true }) || await press(u, "Done"); };
@@ -105,16 +106,13 @@ const understand = {
     S("Event check: lucky", (u) => event(u, [6, 6]), "Something good happened (an opportunity). Use it in the story, then Take on a crisis."),
     S("Before taking it on", async (u) => { await quiet(u); await press(u, "Later"); }, "Press Take on the crisis. The other two are optional extras."),
     /* ---- taking the crisis on */
-    S("How close is it", engage, "Choose how soon the danger strikes, or let the dice choose with the first option. More dice = further away in the ladder; Imminent is nearly here."),
-    S("Offer of an objective", async (u) => { await engage(u); await press(u, "Soon"); }, "Press Set an objective: a goal is the only way to earn karma in solo play. Not now is allowed."),
-    S("Name the objective", objective, "Type one goal for the whole crisis, or press Stuck? Suggest one, then OK."),
+    S("How close is it", engage, "Pick for me if unsure. Otherwise choose how long until the danger strikes: the lower ones are nearly here."),
+    S("Name the objective", objective, "One goal for the whole crisis. A goal is already filled in: press OK to take it, or change it. Not now skips it."),
     S("How far is the goal", named, "Pick how hard the goal is: further away takes longer and pays more karma. Manageable is a good first choice."),
-    S("Who else is here", company, "Just me is the simple choice. The others start an extra tracker for a group or for hidden enemies."),
-    S("Objective is set", async (u) => { await company(u); await press(u, "Just me"); }, "Nothing to roll. Decide what the hero does, then either button goes on: Got it returns to the story, Say what my hero just did opens the list of moves."),
     /* ---- the core loop */
-    S("The main story screen", playing, "Choose what the hero does: one of the four cards. All are valid. The balloon is for writing, optional.", { ask: "What does each of the four big buttons do, and how would you ever finish this crisis?" }),
-    S("Writing a line", async (u) => { await playing(u); await u.tap("balloon"); }, "Type a sentence of story and press Write it, or Not now to skip. It changes no rules."),
-    S("The menu", async (u) => { await playing(u); await press(u, "Menu"); }, "Extras. Resolve the crisis ends the crisis when the story says it is dealt with; Stop for tonight pauses; the X closes.", { ask: "You feel your hero has dealt with the danger. Which button do you press?" }),
+    S("The main story screen", playing, "Choose what the hero does: one of the four cards. All are valid. The goal line shows how far the goal is; the button under the cards closes the crisis once the story says the danger is dealt with. The balloon is for writing, optional.", { ask: "What does each of the four big buttons do, and how would you ever finish this crisis?" }),
+    S("Writing a line", async (u) => { await playing(u); await u.tap("balloon"); }, "Tap a ready line or type your own, then Write it; or Not now to skip. It changes no rules."),
+    S("The menu", async (u) => { await playing(u); await press(u, "Menu"); }, "Extras. Stop for tonight pauses and saves; the X closes.", { ask: "You have to go to bed now. Which button do you press?" }),
     S("The story so far", async (u) => { await playing(u); await menu(u, "Story so far"); }, "A record to read. Nothing to do; the X closes it."),
     S("The timers board", async (u) => { await playing(u); await menu(u, "Timers & crises"); }, "Shows what is running: how near the danger and the goal are. Nothing must be pressed; the X closes it."),
     S("Which attribute", async (u) => { await playing(u); await press(u, "Try something risky"); }, "Pick the attribute that fits what the hero is trying; open it and press Roll."),
@@ -122,44 +120,44 @@ const understand = {
     /* ---- rolls: every kind of result */
     S("Roll: it worked", (u) => roll(u, [6, 3, 2, 4, 5, 3, 2, 4, 5, 3, 2, 4]), "One 6, so it worked. Press Done and go on with the story."),
     S("Roll: it worked very well", (u) => roll(u, [6, 6, 6, 3, 2, 4, 5, 3, 2, 4, 5, 3]), "It worked, and better than needed: add an extra good effect to the story in your own words. Press Done."),
-    S("Roll: it failed", (u) => roll(u, [3, 2, 4, 5, 1, 3, 2, 4, 5, 3, 2, 4]), "No 6, so it failed. Push the roll to try again at a risk (each 1 costs stress), or Done to accept and say what goes wrong."),
-    S("Roll: pushed and failed again", async (u) => { await roll(u, [3, 2, 4, 5, 1, 3, 2, 4, 5, 3, 2, 4]); await faces(u, [2, 1, 3, 4, 5, 2, 3, 4, 5, 2, 3]); await press(u, "Push the roll"); }, "It failed for good and cost stress (Resolve) for each 1. Press Done; say what goes wrong; the story goes on."),
+    S("Roll: it failed", (u) => roll(u, [3, 2, 4, 5, 1, 3, 2, 4, 5, 3, 2, 4]), "No 6, so it failed. Push: try again to try again at a risk (each 1 costs Resolve), or Done to accept and say what goes wrong."),
+    S("Roll: pushed and failed again", async (u) => { await roll(u, [3, 2, 4, 5, 1, 3, 2, 4, 5, 3, 2, 4]); await faces(u, [2, 1, 3, 4, 5, 2, 3, 4, 5, 2, 3]); await press(u, "Push: try again"); }, "It failed for good and cost stress (Resolve) for each 1. Press Done; say what goes wrong; the story goes on."),
     S("After a failed roll", async (u) => { await roll(u, [3, 2, 4, 5, 1, 3, 2, 4, 5, 3, 2, 4]); await press(u, "Done"); }, "It failed and the story goes on: write what goes wrong if you like, then choose any of the four moves."),
     /* ---- moves and timers */
-    S("Something else", async (u) => { await playing(u); await menu(u, "Something else"); }, "Pick the line that matches what just happened in the story; Something moved my objective is how the goal advances.", { ask: "Your hero has just found an important clue about the goal. Which line do you press?" }),
+    S("Something else", async (u) => { await playing(u); await menu(u, "Something else"); }, "Pick the line that matches what just happened in the story.", { ask: "Your hero has just found an important clue about the goal. Which line do you press?" }),
     S("Are enemies near", async (u) => { await playing(u); await press(u, "Move somewhere new"); }, "Yes only if hidden enemies could be about; No is the simple answer."),
-    S("The clock did not move", async (u) => { await playing(u); await press(u, "Move somewhere new"); await faces(u, all(3)); await press(u, "No Ordinary"); }, "The danger did not get closer. Press OK and choose the next move."),
-    S("The clock moved closer", async (u) => { await playing(u); await press(u, "Move somewhere new"); await faces(u, [6, 3, 2, 3, 4, 5]); await press(u, "No Ordinary"); }, "The danger is one step closer. Press OK and hurry."),
-    S("The danger strikes", async (u) => { await playing(u); await press(u, "Move somewhere new"); await faces(u, [6, 6, 6, 6, 6, 6, 3, 4, 3, 4, 3, 4]); await press(u, "No Ordinary"); }, "The danger has happened and the crisis level rose. Say what it does in the story; press OK; the game is not over.", { ask: "Is the game over? What do you do now?" }),
+    S("The clock did not move", async (u) => { await playing(u); await press(u, "Move somewhere new"); await faces(u, all(3)); await press(u, "No", { exact: true }); }, "The danger did not get closer. Press OK and choose the next move."),
+    S("The clock moved closer", async (u) => { await playing(u); await press(u, "Move somewhere new"); await faces(u, [6, 3, 2, 3, 4, 5]); await press(u, "No", { exact: true }); }, "The danger is one step closer. Press OK and hurry."),
+    S("The danger strikes", async (u) => { await playing(u); await press(u, "Move somewhere new"); await faces(u, [6, 6, 6, 6, 6, 6, 3, 4, 3, 4, 3, 4]); await press(u, "No", { exact: true }); }, "The danger has happened and the crisis level rose. Say what it does in the story; press OK; the game is not over.", { ask: "Is the game over? What do you do now?" }),
     // Found by a beginner playing (2026-12-25): the one big button here did nothing when pressed.
-    S("After the danger strikes", async (u) => { await playing(u); await press(u, "Move somewhere new"); await faces(u, [6, 6, 6, 6, 6, 6, 3, 4, 3, 4, 3, 4]); await press(u, "No Ordinary"); await press(u, "OK"); }, "The first danger has struck; say what it did. Then look for what comes next: Another event check, or close the crisis from the Menu.", { ask: "What did the danger do, and what do you do now?" }),
+    S("After the danger strikes", async (u) => { await playing(u); await press(u, "Move somewhere new"); await faces(u, [6, 6, 6, 6, 6, 6, 3, 4, 3, 4, 3, 4]); await press(u, "No", { exact: true }); await press(u, "OK"); }, "The first danger has struck; say what it did. Then See what happens next, or close the crisis if it is dealt with.", { ask: "What did the danger do, and what do you do now?" }),
     S("Goal: a 1 cancels the 6", (u) => milestone(u, [6, 1, 4, 5, 3, 3, 3, 3]), "The 1 cancelled the 6, so the goal did not move. Press OK and try again later.", { ask: "You rolled a 6. Why did nothing happen?" }),
     S("Goal: no progress", (u) => milestone(u, [3, 2, 4, 5, 3, 3, 3, 3]), "The goal did not move. Press OK and try something else."),
     S("Goal: closer", (u) => milestone(u, [6, 2, 4, 5, 3, 3, 3, 3]), "The goal is a step closer. Press OK and carry on."),
     S("Goal: pushed back", (u) => milestone(u, [1, 1, 4, 5, 3, 3, 3, 3, 3, 3]), "The goal moved a step further away and gives a new problem to deal with first. Press OK."),
-    S("Goal: reached", async (u) => { await milestone(u, [6, 2, 4, 5, 3, 3, 3, 3]); for (let i = 0; i < 2; i++) { await press(u, "OK"); await menu(u, "Something else"); await faces(u, [6, ...all(3)]); await press(u, "Something moved my objective"); } }, "The goal is reached. Press OK, then Claim the karma."),
-    S("Goal reached: back in the story", async (u) => { await milestone(u, [6, 2, 4, 5, 3, 3, 3, 3]); for (let i = 0; i < 2; i++) { await press(u, "OK"); await menu(u, "Something else"); await faces(u, [6, ...all(3)]); await press(u, "Something moved my objective"); } await press(u, "OK"); }, "Press Claim the karma to bank the reward."),
+    S("Goal: reached", async (u) => { await reached(u); }, "The goal is reached. Press OK, then Claim the karma."),
+    S("Goal reached: back in the story", async (u) => { await reached(u); await press(u, "OK"); }, "Press Claim the karma to bank the reward."),
     S("Someone is hiding", async (u) => { await playing(u); await press(u, "Move somewhere new"); await press(u, "Yes"); }, "Choose how near the hidden enemies already are; All clear is the start for a place that seems safe."),
     /* ---- a fight */
     S("Fight: is anyone with you", async (u) => { await playing(u); await press(u, "Start a fight"); }, "No, just me, unless a group is fighting beside the hero."),
-    S("Fight: choose the enemy", foes, "Pick who the hero is fighting, or Roll one from the book to let the app choose."),
+    S("Fight: choose the enemy", foes, "Pick who the hero is fighting, or Pick for me to let the app choose."),
     S("Fight: your turn", heroTurn, "It is the hero's turn: press the attack card (or a power). End the fight stops the fight."),
     S("Fight: how to attack", async (u) => { await heroTurn(u); await press(u, `${await heroName(u)} attacks`); }, "Slugfest is a punch up close; Shooting is from a distance. Pick one."),
-    S("Fight: does the enemy block", async (u) => { await heroTurn(u); await press(u, `${await heroName(u)} attacks`); await press(u, "Slugfest"); }, "The player decides for the enemy; Let the oracle decide is the easy, fair choice."),
+    S("Fight: does the enemy block", async (u) => { await heroTurn(u); await press(u, `${await heroName(u)} attacks`); await press(u, "Slugfest"); }, "The player decides for the enemy; Let the app choose is the easy, fair choice."),
     S("Fight: you hit", (u) => heroHits(u, [6, 6, 3, 2, 4, 5, 3, 2, 4]), "The hit landed. Choose an extra effect if offered, then Apply the damage. Don't apply it throws the hit away."),
     S("Fight: you miss", (u) => heroHits(u, all(3)), "The attack missed. Push to try again at a risk, or Done."),
-    S("Fight: the enemy's turn", foeTurn, "The enemy acts: press Covert Operative attacks and roll for them, or let them hold back."),
-    S("Fight: do you block", async (u) => { await foeTurn(u); await steps(u, "Covert Operative attacks", "Slugfest"); }, "Blocking usually helps; it uses a quick action. No defence saves the action."),
-    S("Fight: you are hit", (u) => foeHits(u, [6, 3, 2, 4, 5, 3, 2, 4]), "The hero is hit, but armour stops this blow: Health stays the same. Press Apply to go on."),
-    S("Fight: everyone has acted", async (u) => { await heroTurn(u); await press(u, "Hold back"); await press(u, "Covert Operative holds back"); }, "Press Next round."),
-    S("Fight: you are down", broken, "The hero is out of the fight. Press Your side is down — end the scene. The game is not over.", { ask: "Is your hero dead? Is the game over?" }),
-    S("After you went down", async (u) => { await broken(u); await press(u, "Your side is down"); await press(u, "Apply"); }, "The hero is back up with some Health and has an injury; the story goes on. A few hours' rest (a long social scene, or Head home) restores the rest.", { ask: "How does your hero get better?" }),
-    S("Fight: ending it", async (u) => { await heroTurn(u); await press(u, "End the fight"); }, "Apply ends the fight; Cancel goes back to it."),
+    S("Fight: the enemy's turn", foeTurn, "It is the enemy's turn: press Let the app play their turn. You then choose how your hero defends."),
+    S("Fight: do you block", async (u) => { await foeTurn(u); await faces(u, [2]); await press(u, "Let the app play"); }, "Blocking usually helps; it uses a quick action. No defence saves the action."),
+    S("Fight: you are hit", (u) => foeHits(u, [6, 3, 2, 4, 5, 3, 2, 4]), "The hero was hit. The heading says what it costs (nothing, if armour stopped it). Press the button to go on."),
+    S("Fight: everyone has acted", async (u) => { await heroTurn(u); await press(u, "Wait this turn"); await press(u, "Covert Operative waits"); }, "Press Next round."),
+    S("Fight: you are down", broken, "The hero is out of the fight. Press Your side is down: carry on. The game is not over.", { ask: "Is your hero dead? Is the game over?" }),
+    S("After you went down", async (u) => { await broken(u); await press(u, "Your side is down"); }, "The hero is back up with some Health and has an injury; the story goes on. A few hours' rest (a long social scene, or Head home) restores the rest.", { ask: "How does your hero get better?" }),
+    S("Fight: ending it", async (u) => { await heroTurn(u); await press(u, "End the fight"); }, "End the fight stops it; Keep fighting goes back to it."),
     /* ---- ending */
-    S("Closing the crisis", resolveAsk, "Press Resolve if the danger is dealt with; it clears the danger and its clock. Cancel goes back."),
-    S("The crisis is closed", resolved, "The crisis is over. Press Play a social scene to recover."),
-    S("The social scene: how long", async (u) => { await resolved(u); await press(u, "Play a social scene"); }, "Either is right; a few hours' rest heals everything."),
-    S("The social scene", async (u) => { await resolved(u); await steps(u, "Play a social scene", "A brief scene"); }, "Imagine or write a short quiet scene; the recovery is already done. Press Done."),
+    S("Closing the crisis", resolveAsk, "Press Close the crisis if the danger is dealt with. Not yet goes back."),
+    S("The crisis is closed", resolved, "The crisis is over. Press Play a quiet scene to recover."),
+    S("The social scene: how long", async (u) => { await resolved(u); await press(u, "Play a quiet scene"); }, "Either is right; a few hours' rest heals everything."),
+    S("The social scene", async (u) => { await resolved(u); await steps(u, "Play a quiet scene", "A brief scene"); }, "Imagine or write a short quiet scene; the recovery is already done. Press Done."),
     S("After the social scene", socialDone, "The crisis is over. Press Head home to finish and rest."),
     S("Heading home", homeAsk, "Press Rest and recover to finish the session."),
     S("The session is closed", closed, "The session is finished and saved. Press the button to close; spending karma is optional."),
@@ -168,10 +166,18 @@ const understand = {
     S("Stopping half way", async (u) => { await playing(u); await steps(u, "Menu", "Stop for tonight"); }, "Press Stop here: everything is kept for next time."),
     S("Stopped half way", stopped, "The game is saved in the middle of the crisis; close the app and carry on another day.", { ask: "Is the crisis finished? What happens when you open the app tomorrow?" }),
     /* ---- another day */
-    S("Another day: crisis still open", async (u) => { await stopped(u); await another(u); }, "Press the big button (Start issue #2): it carries on with the same crisis from last time."),
-    S("Another day: back in the story", async (u) => { await stopped(u); await another(u); await press(u, "Start issue"); }, "Same crisis as before. Pick any move to carry on.", { ask: "What was happening in the story when you stopped?" }),
+    S("Another day: crisis still open", async (u) => { await stopped(u); await another(u); }, "Press the big Carry on button: the same crisis goes on from where it stopped."),
+    S("Another day: back in the story", async (u) => { await stopped(u); await another(u); await press(u, "Carry on"); }, "Same crisis as before. Pick any move to carry on.", { ask: "What was happening in the story when you stopped?" }),
     S("Another day: all finished", async (u) => { await ended(u); await another(u); }, "Last crisis is over. Press Start issue #2 for a new one."),
-    S("Spending karma", async (u) => { await milestone(u, [6, ...all(3)]); for (let i = 0; i < 2; i++) { await press(u, "OK"); await menu(u, "Something else"); await faces(u, [6, ...all(3)]); await press(u, "Something moved my objective"); } await steps(u, "OK", "Claim the karma"); if (await press(u, "Play a social scene", { optional: true })) await steps(u, "A brief scene", "Done"); await steps(u, "Menu", "Resolve the crisis", "Resolve", "Play a social scene", "A brief scene", "Done", "Head home", "Rest and recover", "Spend karma"); }, "Karma buys improvements between sessions; one point is usually too little yet, so close it."),
+    S("Spending karma", async (u) => { await reached(u); await press(u, "OK"); await press(u, "Claim the karma"); if (await press(u, "Play a quiet scene", { optional: true })) await steps(u, "A brief scene", "Done"); await steps(u, "The danger is dealt with", "Close the crisis", "Play a quiet scene", "A brief scene", "Done", "Head home", "Rest and recover", "Spend karma"); }, "Karma buys improvements between sessions; one point is usually too little yet, so close it."),
+    /* ---- new or reworked on the way (v102) */
+    S("What the numbers mean", async (u) => { await playing(u); await u.eval(() => document.querySelector(".vn-meter").click()); }, "Explains Health, Resolve and the danger numbers. Press Got it to go back."),
+    S("How do I play", async (u) => { await playing(u); await menu(u, "How do I play"); }, "The whole game in a few lines. Read it, then go back to the story."),
+    S("Roll: pushed and it worked", async (u) => { await roll(u, [3, 2, 4, 5, 1, 3, 2, 4, 5, 3, 2, 4]); await faces(u, [6, 1, 3, 4, 5, 2, 3, 4, 5, 2, 3]); await press(u, "Push: try again"); }, "It worked after all, and it cost some Resolve (one for each 1). Press Done."),
+    S("Fight: a hit gets through", async (u) => { await foeTurn(u); await u.eval(() => { const k = "invincible:combat", c = JSON.parse(localStorage.getItem(k)); c.combatants.find((x) => x.side !== "hero").slugfest = 9; localStorage.setItem(k, JSON.stringify(c)); }); await go(u, "home"); await go(u, "story"); await press(u, "Let the app play"); await faces(u, [6, 3, 2, 4, 5, 3, 2, 4]); await press(u, "No defence"); }, "The hero is hit and loses Health. Press the button to go on; the fight continues."),
+    S("Fight: after being hit", async (u) => { await foeHits(u, [6, 3, 2, 4, 5, 3, 2, 4]); await press(u, "Apply", { optional: true }) || await press(u, "Carry on"); }, "The enemy's turn is over. It is now the hero's turn, or the next round."),
+    S("Fight: won", async (u) => { await heroTurn(u); await u.eval(() => { const k = "invincible:combat", c = JSON.parse(localStorage.getItem(k)); const f = c.combatants.find((x) => x.side !== "hero"); f.health = 1; f.armor = 0; localStorage.setItem(k, JSON.stringify(c)); }); await go(u, "home"); await go(u, "story"); await press(u, `${await heroName(u)} attacks`); await press(u, "Slugfest"); await press(u, "Weapon", { optional: true }); await faces(u, [6, 3, 2, 4, 5, 3, 2, 4]); await press(u, "No defence"); await press(u, "No, just", { optional: true }); await press(u, "Apply"); }, "The enemy is out of the fight: the hero won. Press The fight is won: carry on."),
+    S("After the fight", async (u) => { await broken(u); await press(u, "Your side is down"); await faces(u, [3, 3, 3, 3, 3, 3, 4, 3, 4]); await press(u, "See what the danger did"); }, "Time passed during the fight; this says whether the danger came closer. Press OK."),
     /* ---- every other screen */
     S("Home with a hero", (u) => go(u, "home"), "Press the big Continue button to go back into the story."),
     S("Hero: overview", sheetTab(0), "The hero's numbers. Nothing has to be done."),

@@ -9,7 +9,7 @@ import { D } from "./rules.js";
 import * as Derived from "./derived.js";
 import * as Store from "./store.js";
 import * as Roller from "./roller.js";
-import { usePower, useTalent, showRollResult, askManualFaces, spendStress } from "./power-automation.js";
+import { usePower, useTalent, showRollResult, askManualFaces, spendStress, PUSH_LABEL } from "./power-automation.js";
 import { Settings } from "./settings.js";
 import * as Journal from "./journal.js";
 import { askTalentSubject, openTeamWizard } from "./wizard.js";
@@ -388,10 +388,14 @@ function attributesCard(c, s) {
  * the rules actually define. Expand one to read them, then roll it without leaving the dialog.
  * This is the answer to being stuck mid-scene, so it opens from the Sheet and from the Solo screen.
  */
+/** What each score is for, in the words a newcomer would use. */
+const PLAIN_ATTR = { fighting: "hit, grab or block up close", agility: "dodge, sneak, shoot, balance", strength: "lift, break, hold on",
+  reason: "work it out, fix, first aid", intuition: "notice, search, sense danger", presence: "persuade, scare, stay calm" };
+
 export function openAttributeGuide(c = Store.activeCharacter()) {
   if (!c) { showToast("No hero yet.", { variant: "warn" }); return null; }
   const body = el("div", { class: "attr-guide" },
-    el("p", { class: "muted small", text: "Roll dice equal to the attribute. One 6 succeeds; every extra 6 buys a stunt. No 6s means it fails — but the story still has to move." }));
+    el("p", { class: "small", text: "Tap the one that fits what your hero is trying. One 6 and it works; each extra 6 adds something good. No 6: it fails, and the story goes on." }));
 
   for (const a of D.ATTRIBUTES) {
     const pool = Derived.attributePool(c, a.key);
@@ -399,7 +403,7 @@ export function openAttributeGuide(c = Store.activeCharacter()) {
     const use = D.ATTRIBUTE_USES[a.key];
     const detail = el("details", { class: "attr-use" },
       el("summary", { "data-bot": "attr-pick", "data-bot-attr": a.key, "data-bot-pool": pool },
-        el("span", { class: "attr-use-name", text: a.name }),
+        el("span", { class: "attr-use-name" }, a.name, el("small", { text: PLAIN_ATTR[a.key] })),
         el("span", { class: "attr-use-pool", text: `${pool} dice` }),
         mod ? el("span", { class: "attr-use-mod warn", text: `${mod > 0 ? "+" : ""}${mod}` }) : null),
       el("p", { class: "attr-use-when", text: use.when }),
@@ -408,6 +412,8 @@ export function openAttributeGuide(c = Store.activeCharacter()) {
         el("a", { class: "rules-link", href: `#/rules/${u.rule}` }, "rules")))),
       el("div", { class: "row-actions" },
         el("button", { class: "btn primary", "data-bot": "attr-roll", "data-bot-attr": a.key, onclick: () => { m.close(); rollAttribute(c, a.key); } }, `Roll ${a.name}`)));
+    // Opened near the foot of the list, its Roll button sat under the edge of the screen.
+    detail.addEventListener("toggle", () => { if (detail.open) detail.scrollIntoView?.({ block: "center" }); });
     body.append(detail);
   }
 
@@ -556,7 +562,7 @@ export function showAttackResult(c, r, { huge = false, defence = null } = {}) {
     el("p", { class: "cite" }, el("a", { href: "#/rules/stunts", class: "rules-link" }, "Rules: Stunts")));
   const pushCheck = Roller.canPush(c, r);
   const actions = [{ label: "Done", variant: "primary" }];
-  if (pushCheck.ok) actions.unshift({ label: "Push", variant: "warn", keepOpen: true, onClick: async (close) => {
+  if (pushCheck.ok) actions.unshift({ label: PUSH_LABEL, variant: "warn", keepOpen: true, onClick: async (close) => {
     const manual = Settings.manualDice() ? await askManualFaces() : null;
     const res = Roller.pushRoll(c, r, manual);
     if (!res.ok) { showToast(res.reason, { variant: "warn" }); return; }
@@ -635,7 +641,7 @@ function talentsCard(c) {
   }
   if (!(c.talents || []).length) list.append(el("span", { class: "muted", text: "No talents." }));
   return el("section", { class: "card" }, el("h3", { text: "Talents" }),
-    el("p", { class: "muted small", text: "Tap a talent to use it. Passive talents are already applied to your dice pools." }), list);
+    el("p", { class: "muted small", text: "What your hero is especially good at. Tap one to read or use it. Those that always work are already counted in your dice." }), list);
 }
 
 function drawbacksCard(c) {
@@ -710,7 +716,7 @@ function inventoryCard(c, s) {
             Store.updateCharacter((ch) => { ch.inventory.items.splice(Math.max(0, at), 0, item); }) } });
         } }, "Drop"))));
   }
-  if (!(c.inventory.items || []).length) list.append(el("p", { class: "muted", text: "Nothing carried. Heroes don't track encumbrance in this game — the GM disallows the absurd." }));
+  if (!(c.inventory.items || []).length) list.append(el("p", { class: "muted", text: "Nothing carried. You don't add up weight in this game: carry what makes sense." }));
 
   return el("section", { class: "card" },
     el("h3", { text: "Gear" }),
@@ -969,7 +975,7 @@ export function openKarma(c) {
       el("p", { class: "stat-line", text: `Karma: ${ch.state.karma}${ch.state.session.spendUnlocked ? " · spending unlocked" : " · spending locked until the session ends"}` }),
       // Say how to unlock it, in the words of the mode being played.
       ch.state.session.spendUnlocked ? "" : el("p", { class: "muted small" }, Settings.soloMode()
-        ? "Karma is spent between sessions. In Crisis Mode that means Head home on the Solo screen once a crisis is resolved. "
+        ? "Karma is spent between issues: close the crisis, then Head home. "
         : "Karma is spent between sessions. Use End session on Home when tonight's game is over. ",
         el("a", { class: "rules-link karma-unlock", href: Settings.soloMode() ? "#/solo" : "#/home" },
           Settings.soloMode() ? "Go to the Solo screen →" : "Go to the session controls →")),

@@ -447,7 +447,12 @@ round, menu); the stage shows **one scene** — the latest beat of the open jour
 with art for its kind and its caption typed in; a speech balloon asks what the hero does (tap to
 write, optional); 2–4 **icon cards** offer the moves of the current loop step or the fight's turn. The solo board is one per app: an alert records `state.heroId`, and a crisis this hero did not start is offered as **Start fresh / Take it on** rather than continued silently.
 The story so far, the board, the dice guide and the rarer moves sit behind the menu. A waiting
-result is the scene until it is answered; closing a session shows the **issue-end splash**. Solo recovery: broken characters may still act at **−1 die**, and
+result is the scene until it is answered; closing a session shows the **issue-end splash**, or *To be
+continued — Saved* when the crisis is still open.
+**Plain words (v102):** every result says in one sentence what happened to the hero, with the dice in
+small print under it; the goal and its button, and *The danger is dealt with: close the crisis*, stand
+on the story screen; the writing box and spare 6s offer lines to tap (`plain.js`); the enemy's turn is
+*Let the app play …'s turn*; a book word stays only in the small print or behind a tap. Solo recovery: broken characters may still act at **−1 die**, and
 may rally "aided" by a memory.
 *The Ch.9 crisis-timer table was re-extracted from the printed page on 2026-08-04; `sourceGap` is
 now false and the previously reconstructed ladder has been replaced.*
@@ -506,7 +511,7 @@ buttons; `aria-current` nav. Phone-first, **zero horizontal overflow at 360px**.
 | `bots/adapters/invincible/` (`index.js`, `flows.js`, `table.js`, `referee.js`), `bots/package.json` | The play-bots adapter (§12.9): solo Crisis Mode through the story screen, table play on one device (`table.js`: a GM bot plus 1–4 heroes), the rules inventory, the referee, the mutants. `bots/package.json` scopes CommonJS to `bots/` (the app is ESM). Reports go to `bots/reports/` (gitignored). |
 | `bots/adapters/invincible/walkthrough*.js`, `walkthrough-page.html`, `walkthrough-narration.json` | The solo walkthrough (§12.10): `walkthrough.js` (the scripted campaign: every solo-reachable function and rule once), `walkthrough-driver.js` (presses by visible label, records screenshot + dice + journal per step), `walkthrough-run.js` (`npm run walkthrough`, seed search), `walkthrough-page.js` + `.html` (`npm run walkthrough:page`, the published page), the narration for the published seed. |
 | `bots/adapters/invincible/rulebook.js`, `ui.js`, `ux.js` | play-bots 1.7 checks (§12.11): the rulebook block (dice fairness, edge cases, random heroes, data mutants), the UI screens, the UX tasks and rulebook terms |
-| `bots/adapters/invincible/understand.js` | The understanding block (§12.12): 88 screens and moments with what is true on each |
+| `bots/adapters/invincible/understand.js` | The understanding block (§12.12): 92 screens and moments with what is true on each |
 | `bots/saves/`, `bots/history/`, `bots/approved/ui/` | Committed bot state: the v99 save the health check reloads every run, the trend history of every check, and the 76 approved UI pictures |
 | `.claude/agents/solo-rpg-playtester.md`, `.claude/agents/ux-stranger.md`, `.claude/agents/comprehension-beginner.md`, `.claude/agents/comprehension-marker.md`, `.claude/skills/play-bots/SKILL.md` | Installed by `play-bots init`: the AI playtester agent and the project skill for the bots |
 | — | Commands: `npm test` (fast, ~50s) · `npm run probe` (adds the click sweep) · `npm run playtest` (plays a session) · `npm run guide` · `npm run bots:quick` / `npm run bots` (play-bots) · `npx play-bots mutate` · `npm run bots:explore` / `bots:health` / `bots:rules` / `bots:ui` / `bots:ux` / `bots:ux:all` / `bots:trends` (§12.11) |
@@ -539,6 +544,7 @@ buttons; `aria-current` nav. Phone-first, **zero horizontal overflow at 360px**.
 | `journal.js` | The campaign record: one timeline per hero, absorbing the roll log and receiving solo, lifecycle and state events |
 | `solo.js` | Crisis Mode assistant (the board), including the editable crisis log; `soloActions` is the surface the story drives. |
 | `story.js` | Play in Crisis Mode as a visual novel (game mode): HUD, one scene per beat of the open journal session (art by beat kind, typed caption, dice), a speech balloon to write to, 2–4 icon choice cards from the current loop step (or the fight's turn), result dialogs landing as the scene (`ui.setBeatHost`), a menu sheet, a "story so far" backlog sheet, the board as a drawer / right column, screen shake on damage and the issue-end splash. Rolls and decides nothing itself. |
+| `plain.js` | The story's words for people who have never played: per kind of moment (`detail.tag` on a journal entry) the question asked, the lines to tap, and the caption's heading. |
 | `learn.js` | Learn screen: first-time-player and Crisis Mode tutorials with live demos. |
 | `gm.js` | GM dashboard + rollable table reference. |
 | `screens.js` | Home (title screen, `firstIssue`) / Heroes & team / rules library / compendium / journal / settings & about. |
@@ -588,6 +594,9 @@ journal (localStorage `invincible:journal`)
   sessions: [{ id, title, characterId, startedAt, endedAt }]
   entries:  [{ id, at, sessionId, characterId, kind, text, detail{}, note }]
             kind: note | roll | solo | lifecycle | state
+            detail.tag (kind of moment, §12.12) · detail.fine (small-print dice) · detail.minor (not shown as the scene)
+  sessions[].continues: true — a sitting that carries on a paused crisis keeps its issue number
+solo board: struck (the danger fired, nothing running → stays at step 4) · fightOver (a fight just ended)
 ```
 Every schema addition ships a normalisation path in `derived.js` (`normalizeCharacter`) that
 back-fills defaults on old saves, and is documented here in the same change.
@@ -1002,18 +1011,22 @@ blocks. History lines go to `bots/history/*.json` (committed); `npm run bots:tre
 
 ## 12.12 The understanding bot (play-bots 1.8)
 
-Added 2026-12-25. `bots/adapters/invincible/understand.js` holds 88 screens and moments (every
+Added 2026-12-25. `bots/adapters/invincible/understand.js` holds 92 screens and moments (every
 screen; each kind of result; what goes wrong; scene ends; another day; the ending), each with a
 `truth` used for marking only. `npm run bots:understand` runs the fixed checks and takes the
 pictures; `npx play-bots understand pack` makes the folder two fresh `comprehension-beginner` agents
 read; `understand play` gives them a phone for a whole game; the `comprehension-marker` agent marks.
 Beginners are never told what the app should do or what changed. Every **changed** screen is read by
 two fresh beginners before a release. Messages that fade on their own are removed before a picture.
-**First reading (app v101, nothing changed yet):** 86 screens — 7 stuck, 13 guessed, 60 rough, 6
-clear; both players reached an ending. Confirmed by hand, open until the owner chooses: *Take on the
-crisis* does nothing after a crisis timer fires with no crisis pending (`engageFromCard` →
-`focusCard`); the board's ⓘ covers the close X; the *Apply N damage* label ignores Double Damage;
-"Rolled: Encounter check" prints when none was rolled; *Stop for tonight* shows "Issue complete".
+**First reading (app v101):** 86 screens — 7 stuck, 13 guessed, 60 rough, 6 clear; both players
+reached an ending. The 23 problems it found are fixed in v102 (changelog).
+**Second reading (v102 before its last wording fixes, two fresh beginners):** 92 screens — 0 stuck,
+15 guessed, 23 rough, 54 clear. The screens still guessed at were reworded and read again:
+two more fresh beginners on the 16 changed screens — nobody under 70% sure, nobody needing help. The
+marker's stricter pass found no wrong answer in either reading; three hero-page screens stay guessed
+(unexplained rulebook words). **Open, for the owner to choose:** after going down, say the crisis must
+be closed before the rest heals; say the goal is optional; say what the struck danger changed; say the
+1 already showing costs Resolve on a push; no "All quiet" line under a setback; clearer *Don't apply it*.
 
 ## 12.10 The solo walkthrough
 
@@ -1065,6 +1078,7 @@ adapter flow; phone screenshots, light theme.
 
 | Date | Change | Why | Verification | Cache |
 |---|---|---|---|---|
+| 2026-12-25 | **The 23 problems that confused beginners, fixed (story screen, fights, sessions, wizard).** Found by the understanding bot (§12.12), all confirmed by hand. **Broken:** *Take on the crisis* did nothing after the danger struck; *Stop for tonight* announced "Issue complete" (now *To be continued — Saved. You can close the app*); the damage button ignored Double Damage and Armor; "Rolled: Encounter check" named checks nobody rolled; the board's ⓘ covered its X; the wizard's Next / Create bar sat under the tabs. **Missing:** a visible *The danger is dealt with: close the crisis* and a goal strip with *I got closer to my goal*; the enemy's turn as one button; what a push costs; what a cancelled 6 is; *knocked out, not dead* and how to heal; the next sitting named *Carry on: <crisis>* under the same issue number; ideas to tap for the writing box and for spare 6s. **Words:** new `src/plain.js` gives every kind of moment (`detail.tag`) its heading, question and ideas; results lead with one plain sentence, the dice in small print. **Second round, after two fresh beginners re-read all 92 screens:** the move list, the timers board, *How likely are enemies here?*, the look-up list, lessons, gear and the last wizard step reworded; hero creation shows bought power slots as bought instead of "5/4". **Sticky bars never stuck:** `overflow-x: hidden` on both `html` and `body` made the body its own scroller; the body now uses `clip`, so the hero header, search boxes, sheet tabs and wizard bar stay in view. No rules data, rules text or dice changed; the 25 rules-accuracy checks pass. | Requested: "Fix all". | `npm test` — 748 passed, 0 failed; `npm run probe` — 758 passed, 0 failed; 52 new checks. **Proven to fail:** 18 of the first 18 red against v101 before the run stops on a missing button; 5 of the second-round checks were also driven against v101 directly (4 red; the gear-text one read only the visible tab and was tightened). Playtest seeds 1, 5, 11 — 0 stalls, 0 console errors; `bots:quick` modes table-1, solo, p2-gm, p3-gm, p4-gm clean; `play-bots mutate` — 12/12 caught; `bots:rules` and `bots:health` 0 fail; `bots:ux` 0 fail; 56 changed pictures looked at and approved. Two fresh beginners re-read every screen and two more the 16 reworded ones: no wrong answer, nobody stuck (7 stuck before). | v102 |
 | 2026-12-25 | **play-bots 1.8.0 and the understanding block (§12.12).** 88 screens and moments; read and played by four fresh AI beginners. No app file changed: findings wait for the owner's choice. Test tools (`tests/run.js`, `play.mjs`, `playthrough.mjs`, `docs/build-guide.mjs`) also look for Chromium in `chrome-linux64/`, its new folder name. | Requested. | `npm test` — 697 passed, 0 failed; `play-bots doctor` all green; `bots:understand` opens every screen with no page error. | — |
 | 2026-12-14 | **Rules cite chapters only.** Owner's decision: page numbers are not wanted for the bots' rules inventory; §12.11 records it so the "cite no page number" line is not treated as open work. | Requested. | Doc-only; no shipped file changed. | — |
 | 2026-12-14 | **The remaining 200%-text overflows and the dark-mode Wipe button.** Found by the UI bots (§12.11), each checked by eye at 200% text. (1) **Wizard bar:** Back · points left · Next did not fit one line, Next sat 51px off the screen — the bar wraps and Next keeps to the right. (2) **Journal session headings:** the title shared a line with the caret and issue badge and ran 66px out of its card — it takes its own line when it would be squeezed, and long words break. (3) **Power rows and NPC rows:** a long name ("Major PROTECTION", "Magmanite Underworlders") ran out of a row that clips its halftone corner — the text column wraps below the type badge / avatar when narrower than 9rem, so it is never a sliver (a first attempt that only broke long words left a one-letter column; caught by looking at the picture and now by a check). (4) **Stat tiles** (Learn's example hero, stat blocks): six across at normal size, three across when the labels no longer fit. (5) **Initiative cards** clipped the name below a fixed 88px height — they grow with their text. (6) **Learn's chapter stars** run onto a second line instead of off the edge. (7) **Dark mode:** the journal's outlined *Wipe* button had near-black text on a transparent fill (contrast 1.1) — the dark-mode `.btn.danger` text colour out-ranked the outlined variant; the outlined rule now out-ranks it. Two bot findings accepted as false positives, each with its reason in `ui.js`: the Roll guide's list row clipped at its scroller's edge above the Close bar (Close takes the tap), and Home's screen-reader-only heading. No rules data or text changed; the 25 rules-accuracy checks pass. | Requested: fix the remaining 200% text overflows and the dark-mode Wipe button. | `npm test` — 697 passed, 0 failed; 2 new checks (at 200% text the wizard bar, journal headings, stat tiles, power rows, NPC rows and initiative cards keep their contents inside, and no text column is squeezed below 120px; the dark Wipe button's contrast ≥ 3) — **proven to fail:** both red against the previous `styles.css` (contrast 1.1; Next, the heading, the stat labels and the power title outside their boxes). `npm run bots:ui` — 76/76 pictures as approved, 0 layout findings at any size (3 consistency notes); the two dark journal pictures re-approved after looking at them. `npm run probe` — 707 passed, 0 failed; `npm run bots:quick` — 5/5 modes clean; `play-bots ux` large-text persona — 0 fail; playtest seeds 1, 5, 11 — 0 stalls, 0 console errors. | v101 |

@@ -10,7 +10,7 @@ import { D } from "./rules.js";
 import { modal } from "./ui.js";
 
 const SKIP = "a, button, label, input, textarea, select, option, h1, h2, h3, h4, summary, svg, .modal, .gloss-entry, .gloss-term, "
-  + ".jr-text, .jr-note, .jr-compose, .log-text, .log-note, .notes, .res-pill, .chip, .tap-hint, .hud, .stat-line, .dice-row, [contenteditable]";
+  + ".jr-text, .jr-note, .jr-compose, .log-text, .log-note, .notes, .res-pill, .chip, .tap-hint, .hud, .stat-line, .dice-row, .outcome, .idea, [contenteditable]";
 const HOSTS = ".card, .empty, .masthead";
 const MAX_LINKS = 40;
 
@@ -41,14 +41,14 @@ function termEl(text, g) {
 }
 
 /** Wrap the first mention of each glossary term in the screen's panel prose. */
-export function linkGlossary(root) {
+export function linkGlossary(root, hosts = HOSTS) {
   if (!root || !D.GLOSSARY?.length) return;
   if (!index) build();
   const used = new Set(Array.from(root.querySelectorAll(".gloss-term")).map((s) => s.textContent.toLowerCase()));
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(n) {
       const p = n.parentElement;
-      if (!p || !n.nodeValue.trim() || p.closest(SKIP) || !p.closest(HOSTS)) return NodeFilter.FILTER_REJECT;
+      if (!p || !n.nodeValue.trim() || p.closest(SKIP) || !p.closest(hosts)) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
     },
   });

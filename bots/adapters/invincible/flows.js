@@ -1,6 +1,7 @@
 /* Invincible flows — how a bot plays Crisis Mode through the story screen, by taps and reads on
    the app's data-bot tags only (never the app's own code). index.js strings these together. */
 const R = require("./referee");
+const PUSH_LABEL = "Push: try again (each 1 costs 1 Resolve)";
 
 const wait = (ctx, ms = 120) => ctx.page.waitForTimeout(ms);
 
@@ -41,7 +42,7 @@ async function referee(ctx, bot) {
     await ctx.verify(bot, "success-one-six", R.success(r));
     await ctx.verify(bot, "stunts", R.stunts(r));
     if (r.predice) await ctx.verify(bot, "push", R.push(r));
-    const offered = await ctx.screen.has("dialog-action", { label: "Push the roll" });
+    const offered = await ctx.screen.has("dialog-action", { label: PUSH_LABEL });
     await ctx.verify(bot, "push-legal", R.pushLegal(r, hero, offered));
   }
   for (const e of await ctx.screen.all("event-check")) if (once("ev", e)) await ctx.verify(bot, "event-check", R.eventCheck(e));
@@ -100,13 +101,13 @@ async function resolve(ctx, bot, { pushChance = 0.3, limit = 40, choose = null, 
     }
     const acts = await ctx.screen.all("dialog-action");
     if (!acts.length) return;
-    const pushBtn = acts.find((a) => a.label === "Push the roll" && !a.disabled);
+    const pushBtn = acts.find((a) => a.label === PUSH_LABEL && !a.disabled);
     const result = await ctx.screen.read("roll-result");
     // The first failed roll of a session is always pushed, so the push rule is played every run.
     if (pushBtn && result && result.outcome === "failure" && (!bot.mem.pushedThisSession || ctx.rng.next() < Math.max(pushChance, 0.7))) {
       bot.mem.pushedThisSession = true;
       ctx.log(bot, "pushes the roll");
-      await ctx.screen.tap("dialog-action", { where: { label: "Push the roll" } });
+      await ctx.screen.tap("dialog-action", { where: { label: PUSH_LABEL } });
       await wait(ctx, 200); continue;
     }
     const usable = acts.filter((a) => !a.disabled && !/^(Cancel|Don't apply it)$/.test(a.label));
@@ -176,4 +177,4 @@ async function write(ctx, bot) {
   await wait(ctx, 150);
 }
 
-module.exports = { wait, referee, resolve, chooseStory, menu, moveMode, write, LINES };
+module.exports = { PUSH_LABEL, wait, referee, resolve, chooseStory, menu, moveMode, write, LINES };

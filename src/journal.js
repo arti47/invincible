@@ -50,15 +50,31 @@ export function openSession(j = read()) {
   return j.sessions.find((s) => !s.endedAt) || null;
 }
 
-export function startSession(title, characterId) {
+/** `continues`: this sitting carries on the crisis of the one before, so it is the same issue. */
+export function startSession(title, characterId, { continues = false } = {}) {
   const j = read();
   const existing = openSession(j);
   if (existing) return existing;
   const s = { id: uid("sess"), title: title || "", characterId: characterId || null,
-    startedAt: Date.now(), endedAt: null };
+    startedAt: Date.now(), endedAt: null, ...(continues ? { continues: true } : {}) };
   j.sessions.push(s);
   write(j);
   return s;
+}
+
+/**
+ * Issue numbers count crises, not sittings: stopping for the night and carrying on is one issue.
+ * With an id, the number of that session's issue; without, the number the next session will have
+ * (`carryOn` when it will carry on the last one). Saves from before the flag say "(continued)".
+ */
+export function issueNumber(id = null, { carryOn = false } = {}) {
+  const same = (s) => s.continues || /\(continued\)$/.test(s.title || "");
+  let n = 0;
+  for (const s of read().sessions.slice().sort((a, b) => a.startedAt - b.startedAt)) {
+    if (!same(s) || !n) n++;
+    if (s.id === id) return n;
+  }
+  return carryOn ? Math.max(1, n) : n + 1;
 }
 
 export function endSession() {

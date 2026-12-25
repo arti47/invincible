@@ -349,5 +349,74 @@
    "lost-place": 2,
    "unvisited": 4
   }
+ },
+ {
+  "at": "2026-12-25T00:59:57.583Z",
+  "ease": 90,
+  "fails": 1,
+  "warns": 149,
+  "ease:newbie": 86,
+  "ease:impatient": 89,
+  "ease:rules-veteran": 94,
+  "ease:large-text": 89,
+  "taps:first-issue": 1,
+  "taps:alert-and-event": 4,
+  "taps:first-roll": 6,
+  "taps:write-a-line": 6,
+  "taps:stop-for-tonight": 8,
+  "taps:build-a-hero": 4,
+  "byPersona": {
+   "newbie": 86,
+   "impatient": 89,
+   "rules-veteran": 94,
+   "large-text": 89
+  },
+  "kinds": {
+   "a11y": 37,
+   "jargon": 39,
+   "small-target": 37,
+   "low-contrast": 6,
+   "choice-overload": 2,
+   "no-primary": 22,
+   "reading-level": 3,
+   "not-easier": 1,
+   "blocked": 1,
+   "lost-place": 2,
+   "unvisited": 3
+  }
+ },
+ {
+  "at": "2026-12-25T02:24:35.191Z",
+  "ease": 90,
+  "fails": 0,
+  "warns": 147,
+  "ease:newbie": 87,
+  "ease:impatient": 89,
+  "ease:rules-veteran": 94,
+  "ease:large-text": 89,
+  "taps:first-issue": 1,
+  "taps:alert-and-event": 4,
+  "taps:first-roll": 6,
+  "taps:write-a-line": 6,
+  "taps:stop-for-tonight": 8,
+  "taps:build-a-hero": 4,
+  "byPersona": {
+   "newbie": 87,
+   "impatient": 89,
+   "rules-veteran": 94,
+   "large-text": 89
+  },
+  "kinds": {
+   "a11y": 37,
+   "jargon": 36,
+   "small-target": 37,
+   "low-contrast": 6,
+   "choice-overload": 2,
+   "no-primary": 23,
+   "reading-level": 3,
+   "not-easier": 1,
+   "lost-place": 2,
+   "unvisited": 3
+  }
  }
 ]

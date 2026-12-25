@@ -15,6 +15,7 @@
      timer-roll[from,to,dice,faces,sixes,pace,mode,fired,levelbefore,levelafter]
      objective-roll[from,to,dice,faces,sixes,ones,level]                                          */
 const F = require("./flows");
+const { PUSH_LABEL } = F;
 const R = require("./referee");
 
 const T = require("./table");
@@ -197,7 +198,7 @@ module.exports = {
             else { c.log(p, `story: ${todo} (agenda)`); await c.screen.tap("story-choice", { where: { key: todo } }); }
           } else if ((todo === "objective" || todo === "scene" || (h && h.step === "4" && c.rng.next() < 0.15)) && (await F.menu(c, p, "Something else…", { optional: true }))) {
             await F.wait(c, 100);
-            const want = todo === "scene" || (!todo && c.rng.next() < 0.4) ? "Time jumped, or the scene changed" : "Something moved my objective";
+            const want = todo === "scene" || (!todo && c.rng.next() < 0.4) ? "Time jumped, or the scene changed" : "I got closer to my goal, or lost ground";
             if (await c.screen.has("choice", { label: want })) await c.screen.tap("choice", { where: { label: want } });
           } else if (!(await F.chooseStory(c, p, { avoid: ["stop", "end-fight", ...(fights >= 2 ? ["brawl"] : [])] }))) {
             await c.find("stall", "The story offered no move", "", p);
@@ -268,7 +269,7 @@ module.exports = {
       await ctx.verify(null, "vitals-bounds", v.filter((x) => /Health|Resolve/.test(x.message)));
       await ctx.verify(null, "crisis-level-range", v.filter((x) => /Crisis/.test(x.message)));
       await ctx.verify(null, "karma-floor", v.filter((x) => /Karma/.test(x.message)));
-      if (R.num(h.resolve) === 0) await ctx.verify(null, "stressed-out", (await ctx.screen.has("dialog-action", { label: "Push the roll" })) ? [{ type: "rules", message: "Stressed out (0 Resolve) but a push is offered" }] : []);
+      if (R.num(h.resolve) === 0) await ctx.verify(null, "stressed-out", (await ctx.screen.has("dialog-action", { label: PUSH_LABEL })) ? [{ type: "rules", message: "Stressed out (0 Resolve) but a push is offered" }] : []);
     }
     const sc = await ctx.screen.read("scene", { reading: "damage" });
     if (sc && sc.minion === "1") await ctx.verify(null, "minions", R.damage(sc));

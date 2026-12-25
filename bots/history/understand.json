@@ -10,5 +10,17 @@
   "screens": 86,
   "unclear": 4,
   "rough": 44
+ },
+ {
+  "at": "2026-12-25T01:02:03.212Z",
+  "screens": 92,
+  "unclear": 3,
+  "rough": 44
+ },
+ {
+  "at": "2026-12-25T02:10:07.656Z",
+  "screens": 92,
+  "unclear": 3,
+  "rough": 43
  }
 ]

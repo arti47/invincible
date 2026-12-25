@@ -29,9 +29,9 @@ import * as Journal from "./journal.js";
  * thing written or closed in the journal. All of it is the player's own data; nothing is invented.
  */
 function homeCover(c) {
-  const issue = Journal.listSessions().length + (Journal.openSession() ? 0 : 1);
   const solo = Settings.soloMode();
   const crisis = solo ? crisisNow() : null;
+  const issue = Journal.issueNumber(Journal.openSession()?.id || null, { carryOn: !!crisis?.live });
   const last = Journal.entries({ characterId: c.id, kinds: ["note", "lifecycle"] })[0];
   const name = c.identity.heroName || c.identity.realName || "Your hero";
   const price = solo
@@ -66,7 +66,7 @@ export function renderHome(mount) {
     mount.append(el("section", { class: "title-screen span", "aria-label": "Invincible Player" },
       el("div", { class: "title-art", "aria-hidden": "true" }, skyline(), el("span", { class: "cover-hero" }, heroFigure("#ffd400"))),
       el("h1", { class: "title-logo" }, "Invincible", el("em", { text: "Player" })),
-      el("p", { class: "title-tag", text: "You are the hero. The app is the Game Master." }),
+      el("p", { class: "title-tag", text: "You are the hero. The app rolls the dice and throws trouble at you." }),
       el("button", { class: "btn primary big title-play", "data-action": "first-issue", "data-bot": "play-first-issue", onclick: () => firstIssue() }, icon("play", { size: 26 }), " Play"),
       el("div", { class: "title-links" },
         el("a", { class: "btn ghost", href: "#/create" }, "Build my own hero"),
@@ -103,7 +103,7 @@ export function firstIssue() {
   document.dispatchEvent(new CustomEvent("nav-refresh"));
   const hero = quickHero({ solo: true });
   location.hash = "#/story";
-  showToast(`Meet ${hero.identity.heroName || "your hero"}. Rename or rebuild them any time on the Hero tab.`, { variant: "good", timeout: 6000 });
+  showToast(`Meet ${hero.identity.heroName || "your hero"}. To rename them: Menu, then My hero.`, { variant: "good", timeout: 6000 });
   return hero;
 }
 
@@ -400,7 +400,7 @@ export function renderCompendium(mount) {
   draw();
   mount.append(el("section", { class: "card" },
     el("h2", { text: "Compendium" }),
-    el("p", { class: "muted small", text: "Stock NPC profiles, animals, published adversaries and playable heroes." }),
+    el("p", { class: "muted small", text: "A list of people, animals, enemies and heroes to look up. Nothing here has to be done: use it to pick someone to fight or meet." }),
     search, filter, list));
 }
 let compendiumGroup = "All";
@@ -423,6 +423,10 @@ export function renderJournal(mount, arg) {
   const chars = Store.listCharacters();
   const active = Store.activeCharacter();
   if (arg === "dice" && journalView.kinds === null) journalView.kinds = ["roll"];
+  // "Read this issue" names the session: open it unfolded, the player's own writing first.
+  const reading = arg && Journal.load().sessions.some((s) => s.id === arg) ? arg : null;
+  if (reading && journalView.reading !== reading) { journalView.kinds = null; journalView.query = ""; journalView.openSessions = new Set([reading]); }
+  journalView.reading = reading;
 
   const scope = journalView.allHeroes || !active ? null : active.id;
   const open = Journal.openSession();
@@ -443,7 +447,7 @@ export function renderJournal(mount, arg) {
       el("p", { text: journalView.query ? "Try a different word." : "Start a session, then write the first entry." }),
       journalView.query ? null : el("div", { class: "row-actions" },
         el("a", { class: "btn primary", href: Settings.soloMode() ? "#/story" : "#/home" },
-          Settings.soloMode() ? "Play — the Solo screen" : "Play — start a session on Home"))));
+          Settings.soloMode() ? "Play" : "Play — start a session on Home"))));
     return;
   }
 
@@ -453,6 +457,7 @@ export function renderJournal(mount, arg) {
   }
 
   for (const g of groups) mount.append(sessionCard(g, mount, open));
+  if (reading && !journalView.query) mount.querySelector(".session.reading")?.scrollIntoView?.({ block: "start" });
 }
 
 function journalHeader(mount, chars, scope, open) {
@@ -516,8 +521,7 @@ const sessionIsOpen = (id) =>
 
 /** A session heads its pages like a comic cover corner: issue number over the date it began. */
 function issueBadge(session) {
-  const all = Journal.listSessions();
-  const n = all.length - all.findIndex((x) => x.id === session.id);
+  const n = Journal.issueNumber(session.id);
   const d = new Date(session.startedAt);
   return el("span", { class: "issue-badge", "aria-hidden": "true" },
     el("span", { class: "issue-no", text: `#${n}` }),
@@ -528,7 +532,8 @@ function sessionCard(g, mount, openSession) {
   const id = g.session?.id || "__loose";
   const isCurrent = openSession && g.session?.id === openSession.id;
   const expanded = sessionIsOpen(id) || isCurrent;
-  const card = el("section", { class: `card session ${isCurrent ? "current" : ""}` });
+  const isReading = !!g.session && journalView.reading === g.session.id;
+  const card = el("section", { class: `card session ${isCurrent ? "current" : ""} ${isReading ? "reading" : ""}` });
 
   const head = el("button", { class: "session-head", "aria-expanded": expanded ? "true" : "false",
     onclick: () => {
@@ -567,7 +572,15 @@ function sessionCard(g, mount, openSession) {
   }
 
   // Oldest first: a session reads the way it happened.
-  const chronological = g.entries.slice().reverse();
+  let chronological = g.entries.slice().reverse();
+  if (isReading) {
+    const own = chronological.filter((e) => e.kind === "note" || e.note);
+    card.append(el("h4", { class: "section", text: "What you wrote" }));
+    if (own.length) for (const e of own) card.append(entryRow(e, mount));
+    else card.append(el("p", { class: "muted small", text: "You did not write anything this time. That is fine: the app kept the rest." }));
+    card.append(el("h4", { class: "section", text: "Everything that happened" }));
+    chronological = chronological.filter((e) => !own.includes(e));
+  }
   for (const item of Journal.aggregate(chronological)) {
     card.append(item.burst ? burstRow(item, mount) : entryRow(item, mount));
   }
@@ -605,7 +618,7 @@ function entrySource(e) {
 
 function entryRow(e, mount, { compact = false } = {}) {
   const meta = Journal.KINDS[e.kind] || { name: e.kind, icon: "•" };
-  const isOracle = e.kind === "solo" && /→|answer|Engine|oracle/i.test(e.text);
+  const isOracle = e.kind === "solo" && (e.detail?.tag === "oracle" || /→|answer|Engine|oracle/i.test(e.text));
   const row = el("div", { class: `jr-entry jr-${e.kind} ${compact ? "compact" : ""} ${isOracle ? "jr-oracle" : ""}` });
 
   const main = el("button", { class: "jr-main", onclick: () => {
@@ -623,6 +636,7 @@ function entryRow(e, mount, { compact = false } = {}) {
     row.append(el("div", { class: "dice-row small" }, ...e.detail.dice.map((v, i) =>
       dieEl(v, i))));
   }
+  if (e.detail?.fine) row.append(el("p", { class: "muted small fine", text: e.detail.fine }));
   if (e.note) row.append(el("p", { class: "jr-note", text: e.note }));
 
   // Actions stay out of the way until the entry is tapped.

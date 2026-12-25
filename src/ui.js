@@ -160,7 +160,7 @@ export async function confirmModal(message, { title = "Are you sure?", confirmLa
  * what to write (objectives, ally groups). `suggest` is a { label, fn } generator button that
  * fills the field, so "how do I come up with one?" has an in-app answer.
  */
-export async function promptModal(message, { title = "Enter a value", value = "", placeholder = "", multiline = false, hints = [], suggest = null } = {}) {
+export async function promptModal(message, { title = "Enter a value", value = "", placeholder = "", multiline = false, hints = [], suggest = null, cancelLabel = "Cancel" } = {}) {
   const input = multiline
     ? el("textarea", { class: "input", rows: 5, placeholder, "data-bot": "prompt-input" })
     : el("input", { class: "input", type: "text", placeholder, "data-bot": "prompt-input" });
@@ -177,7 +177,7 @@ export async function promptModal(message, { title = "Enter a value", value = ""
     title,
     body: wrap,
     actions: [
-      { label: "Cancel", value: null, variant: "ghost" },
+      { label: cancelLabel, value: null, variant: "ghost" },
       { label: "OK", variant: "primary", onClick: () => input.value },
     ],
   });
@@ -187,9 +187,9 @@ export async function promptModal(message, { title = "Enter a value", value = ""
 
 /** A list-of-choices modal. options: [{label, value, hint, icon?, bot?}] — icon names an icons.js glyph;
  *  `bot` is a map of play-bots readings set as invisible data-bot-* attributes on the option. */
-export async function chooseModal(title, options, { allowCancel = true } = {}) {
+export async function chooseModal(title, options, { allowCancel = true, note = "" } = {}) {
   const list = el("div", { class: "choice-list" });
-  const m = modal({ title, body: list, beat: false, actions: allowCancel ? [{ label: "Cancel", value: null, variant: "ghost" }] : [] });
+  const m = modal({ title, body: note ? el("div", {}, el("p", { class: "small choice-note", text: note }), list) : list, beat: false, actions: allowCancel ? [{ label: "Cancel", value: null, variant: "ghost" }] : [] });
   options.forEach((o) => {
     const readings = Object.fromEntries(Object.entries(o.bot || {}).map(([k, v]) => [`data-bot-${k}`, v]));
     list.append(el("button", { class: `choice ${o.icon ? "has-ico" : ""}`, "data-bot": "choice", "data-bot-label": o.label, ...readings, onclick: () => m.close(o.value) },
