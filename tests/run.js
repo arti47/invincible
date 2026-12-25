@@ -22,7 +22,7 @@ function findChromium() {
   try {
     for (const dir of fs.readdirSync(root)) {
       if (!/^chromium/.test(dir)) continue;
-      for (const bin of ["chrome-linux/chrome", "chrome-linux/headless_shell"]) {
+      for (const bin of ["chrome-linux/chrome", "chrome-linux64/chrome", "chrome-linux/headless_shell"]) {
         const p = path.join(root, dir, bin);
         if (fs.existsSync(p)) candidates.push(p);
       }

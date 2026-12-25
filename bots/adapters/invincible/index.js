@@ -21,6 +21,7 @@ const T = require("./table");
 const RB = require("./rulebook");
 const UI = require("./ui");
 const UX = require("./ux");
+const UN = require("./understand");
 const WT = require("./walkthrough");
 const { Driver: WTDriver } = require("./walkthrough-driver");
 
@@ -278,6 +279,7 @@ module.exports = {
   rulebook: RB.rulebook,
   ui: UI.ui,
   ux: UX.ux,
+  understand: UN.understand,
 
   drive: {
     goRoute: "(r) => { location.hash = '#/' + r; }",
