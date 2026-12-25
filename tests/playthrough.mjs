@@ -55,7 +55,7 @@ function findChromium() {
   try {
     for (const dir of fs.readdirSync(root)) {
       if (!/^chromium/.test(dir)) continue;
-      const p = path.join(root, dir, "chrome-linux/chrome");
+      const p = path.join(root, dir, fs.existsSync(path.join(root, dir, "chrome-linux64")) ? "chrome-linux64/chrome" : "chrome-linux/chrome");
       if (fs.existsSync(p)) return p;
     }
   } catch { /* fall through */ }
