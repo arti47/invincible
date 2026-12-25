@@ -712,6 +712,7 @@ async function whatHappened(state, mount, preset = null) {
       acted = true;
       rolledList.push("your goal");
       say(r.message);
+      if (r.net < 0) put(report, ideaChips("setback"));
       put(small, el("h4", { class: "section", text: `Goal (objective): ${asName(obj.name)}` }),
         botRead(el("div", {}, diceRow(r.faces), fine(r.fine)), "objective-roll", r.reading));
     } else if (step === "ally") {
@@ -742,18 +743,20 @@ async function whatHappened(state, mount, preset = null) {
       say(`${ally.name.split(" — ")[0]}: ${r.text}`);
       put(small, el("h4", { class: "section", text: "Ally check" }), diceRow(r.faces));
     } else if (step === "event") {
+      const told = acted;
       // After a move, a check that finds nothing is not the news; the move is (`minor`).
       const r = rollEventCheck(state, { minor: true });
       acted = true;
       rolledList.push("whether anything new happens (event check)");
-      say(r.plain);
+      // "All quiet" straight under bad news reads as a contradiction: with other news, no news is left out.
+      if (r.tag !== "quiet" || !told) say(r.plain);
       put(small, el("h4", { class: "section", text: "Event check" }),
         botRead(fine(`${r.value} on two dice. ${r.entry.text}`), "event-check", r.reading), r.rolls ? fine(r.rolls) : null);
     }
   }
 
   save(state);
-  if (struck) put(report, el("p", { text: "It is not the end. You decide what it does, and the story goes on." }), ideaChips("strikes"));
+  if (struck) put(report, strikeNote(state), ideaChips("strikes"));
   if (acted) put(small, fine(`The app rolled for: ${rolledList.join(", ")}.`));
   modal({ title: struck ? "The danger strikes!" : pick === "milestone" ? "Your goal" : pick === "fight" ? "While you were fighting" : "Meanwhile…",
     body: el("div", {}, report, acted ? small : null),
@@ -853,6 +856,7 @@ export function soloStage() {
 
 // One spine: the Solo module owns "what now" whenever Crisis Mode is on.
 Combat.setStageProvider(() => soloStage());
+Combat.setCrisisLive(() => !!load().alert);
 
 /* ---------------------------------------------------------------- render */
 
@@ -1865,6 +1869,11 @@ export function rollTimer(state, timer, pace = 0) {
   return { faces, sixes, fired, name: ladder[next].name, dice, line, reading, plain, fine: small };
 }
 
+/** What the app changed when the danger struck, and what is left for the player to decide. */
+function strikeNote(state) {
+  return el("p", { text: `You ran out of time, so it has happened. The app only raised the crisis level, to ${state.crisisLevel} of 10: new trouble will be worse. What it did to the people and the place is up to you. It is not the end.` });
+}
+
 async function checkTimer(state, timer, mount) {
   const pace = await askDuration();
   if (pace === null) return;
@@ -1876,6 +1885,7 @@ async function checkTimer(state, timer, mount) {
     body: el("div", {},
       el("div", { class: "dice-row" }, ...faces.map((f) => el("span", { class: `die ${f === 6 ? "six" : f === 1 ? "one" : ""}`, text: String(f) }))),
       el("p", { class: "lede", text: res.plain }),
+      fired ? strikeNote(state) : null,
       fired ? ideaChips("strikes") : null,
       botRead(fine(res.fine), "timer-roll", res.reading),
       fired ? el("p", { class: "small", text: "Deal with what it does, then start another danger: the rules say to always keep one on its way." }) : null),
@@ -2117,7 +2127,7 @@ function boardFoes() {
 function allyDamageActions(damage) {
   const { foes } = boardFoes();
   return damage > 0 && foes.length
-    ? [{ label: "Don't apply it", value: false, variant: "ghost" }, { label: `Apply ${damage} damage`, value: "apply", variant: "primary" }]
+    ? [{ label: Combat.IGNORE_HIT, value: false, variant: "ghost" }, { label: `Apply ${damage} damage`, value: "apply", variant: "primary" }]
     : [{ label: "OK", variant: "primary" }];
 }
 

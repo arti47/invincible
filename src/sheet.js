@@ -9,7 +9,7 @@ import { D } from "./rules.js";
 import * as Derived from "./derived.js";
 import * as Store from "./store.js";
 import * as Roller from "./roller.js";
-import { usePower, useTalent, showRollResult, askManualFaces, spendStress, PUSH_LABEL } from "./power-automation.js";
+import { usePower, useTalent, showRollResult, askManualFaces, spendStress, PUSH_LABEL, pushNote } from "./power-automation.js";
 import { Settings } from "./settings.js";
 import * as Journal from "./journal.js";
 import { askTalentSubject, openTeamWizard } from "./wizard.js";
@@ -561,6 +561,7 @@ export function showAttackResult(c, r, { huge = false, defence = null } = {}) {
     el("div", { class: "stunt-list" }, ...stunts.map((s) => el("details", {}, el("summary", { text: s.name }), el("p", { text: s.desc })))),
     el("p", { class: "cite" }, el("a", { href: "#/rules/stunts", class: "rules-link" }, "Rules: Stunts")));
   const pushCheck = Roller.canPush(c, r);
+  if (pushCheck.ok) body.append(pushNote(r, c.state.resolve));
   const actions = [{ label: "Done", variant: "primary" }];
   if (pushCheck.ok) actions.unshift({ label: PUSH_LABEL, variant: "warn", keepOpen: true, onClick: async (close) => {
     const manual = Settings.manualDice() ? await askManualFaces() : null;

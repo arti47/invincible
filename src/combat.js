@@ -14,7 +14,7 @@ import { NPC_PROFILES, CREATURES } from "../data-npcs.js";
 import { icon } from "./icons.js";
 import { ADVERSARIES } from "../data-monsters.js";
 import { BINARY_ENGINE } from "../data-solo.js";
-import { spendStress, askManualFaces, PUSH_LABEL, pushCost } from "./power-automation.js";
+import { spendStress, askManualFaces, PUSH_LABEL, pushCost, pushNote } from "./power-automation.js";
 
 /* ---------------------------------------------------------------- state */
 
@@ -191,6 +191,9 @@ export function guessArmor(p) {
  */
 let stageProvider = null;
 export function setStageProvider(fn) { stageProvider = fn; }
+/** Crisis Mode also says whether a crisis is still open: a hero cannot rest until it is closed. */
+let crisisLive = null;
+export function setCrisisLive(fn) { crisisLive = fn; }
 
 export function sessionStage(c = Store.activeCharacter()) {
   if (!c) return { key: "create", title: "Make a hero", why: "Nothing to play yet. Build a hero or take a published one.", label: "Create your hero", href: "#/create" };
@@ -494,11 +497,15 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
         if (st) body.append(el("p", { class: "small" }, el("strong", { text: `${st.name}: ` }), st.desc));
       }
     }
+    if (pushCheck.ok) body.append(pushNote(roll, heroChar.state.resolve));
+    if (canIgnore) body.append(el("p", { class: "muted small", text: `${IGNORE_HIT} is only for when something in your story stops the blow. Then ${target.name} loses nothing.` }));
     body.append(el("p", { class: "cite" }, el("a", { href: "#/rules/stunts", class: "rules-link" }, "Rules: Stunts")));
     body.append(el("p", { class: "stage-label",
       text: upNext ? `After this: ${upNext.name}'s turn.` : "After this: everyone has had a turn, so a new round starts." }));
   };
 
+  const heroChar = attacker.refId ? Store.getCharacter(attacker.refId) : null;
+  const pushCheck = heroChar ? Roller.canPush(heroChar, roll) : { ok: false };
   const damageFor = () => {
     let d = roll.meta.damage || 0;
     if (chosen.has("Double Damage")) d *= 2;
@@ -507,20 +514,24 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
   /** Health really lost: damage less Armor, and never more than is left. */
   const net = () => Math.min(target.health, Math.max(0, damageFor() - (target.armor || 0)));
 
+  // With nothing to lose there is nothing to ignore: one button, not two that do the same.
+  const canIgnore = !!effective && (net() > 0 || !!cond || (available > 0 && stunts.length > 0));
+
   draw();
   // A hit that is never applied is the worst outcome available here: the roll is already in the
   // journal, so the record says the blow landed while the board says the target is untouched.
   // The way out therefore has to NAME what it does — "Done" reads like a confirm.
   let applied = false, pushed = false;
   const applyLabel = () => [net() ? `${net()} damage` : null, cond ? cond.name : null].filter(Boolean).join(" + ") || "the hit";
-  const applyText = () => (heroTarget && !net() && !cond && !chosen.size ? "Carry on" : `Apply ${applyLabel()}`);
+  const applyText = () => (!net() && !cond && !chosen.size ? "Carry on"
+    : heroTarget && net() ? `Lose ${net()} Health${cond ? ` + ${cond.name}` : ""}` : `Apply ${applyLabel()}`);
   let shown = null;
   // The button says what it will do, so choosing a stunt has to change it.
   const relabel = () => {
     const b = shown?.dialog.querySelector('[data-bot="dialog-action"][data-bot-primary]');
     if (b) { b.textContent = applyText(); b.setAttribute("data-bot-label", applyText()); }
   };
-  const actions = [{ label: effective ? "Don't apply it" : "Done", variant: "ghost" }];
+  const actions = effective ? (canIgnore ? [{ label: IGNORE_HIT, variant: "ghost" }] : []) : [{ label: "Done", variant: "ghost" }];
   if (effective) {
     actions.push({ label: applyText(), variant: "primary", onClick: () => {
       if (damageFor()) applyAttackDamage(target, damageFor(), combat, [...chosen]);
@@ -537,8 +548,6 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
   }
   // The attacker may push (§3.1, §3.2) — only a hero's roll, and never the defender's. The declared
   // defence stands and is re-resolved against the pushed dice, exactly as on the Hero tab.
-  const heroChar = attacker.refId ? Store.getCharacter(attacker.refId) : null;
-  const pushCheck = heroChar ? Roller.canPush(heroChar, roll) : { ok: false };
   if (pushCheck.ok) {
     actions.unshift({ label: PUSH_LABEL, variant: "warn", keepOpen: true, onClick: async (close) => {
       const manual = Settings.manualDice() ? await askManualFaces() : null;
@@ -571,7 +580,7 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
       Journal.record({ kind: "state", text: `${attacker.name} attacks ${target.name}, ${how}.`, detail: { tag: heroTarget ? "foeMiss" : "heroMiss" } });
     }
     if (effective && !applied) {
-      showToast(`Not applied: ${target.name} loses nothing. If that was a mistake, use Damage on their card (Menu, The fight board).`,
+      showToast(`Hit ignored: ${target.name} loses nothing. If that was a mistake, use Damage on their card (Menu, The fight board).`,
         { variant: "warn", timeout: 7000 });
     }
     announce(upNext ? `${upNext.name} acts next.` : "Everyone has acted.");
@@ -599,6 +608,9 @@ export function syncHeroCombatants(combat) {
   }
   return changed;
 }
+
+/** The way out of a hit, named for what it does. Exported: the ally-damage dialog offers it too. */
+export const IGNORE_HIT = "Ignore this hit";
 
 /** Damage lands on the board: minions drop one per point, heroes route through the crit engine. */
 let lastBotDamage = null;   // the last blow's numbers, read off the board by the play bots
@@ -1235,7 +1247,8 @@ export async function applyBundle(kind, { id } = {}) {
         const worst = hurt.sort((a, b) => b.roll - a.roll)[0];
         const got = ch.state.health - before;
         plain = `The fight is over. ${before <= 0 && ch.state.health > 0 ? "Your hero comes round and" : "Your hero"} ${got ? `gets back ${got} Health` : "needs no healing"} (${ch.state.health} of ${Derived.maxHealth(ch)}).`
-          + (ch.state.health < Derived.maxHealth(ch) ? " To heal the rest: a quiet scene with a few hours' rest, or Head home." : "")
+          + (ch.state.health < Derived.maxHealth(ch) ? (crisisLive?.() ? " To heal the rest: close the crisis first, then play a quiet scene with a few hours' rest, or head home."
+            : " To heal the rest: a quiet scene with a few hours' rest, or Head home.") : "")
           + (worst ? ` Injury: ${worst.name.replace(/!/g, "")}. It heals by itself${worst.healing && worst.healing !== "—" ? ` in ${worst.healing.toLowerCase()}` : ""}.` : "");
         small = worst ? worst.desc : null;
         tag = before <= 0 ? "fightLost" : "fightWon";
