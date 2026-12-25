@@ -77,7 +77,10 @@
 
 /* ================================================================ base */
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; max-width: 100%; overflow-x: hidden; }
+html, body { margin: 0; padding: 0; max-width: 100%; }
+/* clip, not hidden: overflow on both made the body its own scroller, so nothing "sticky" ever stuck. */
+html { overflow-x: hidden; }
+body { overflow-x: hidden; overflow-x: clip; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; }
 
 body {
@@ -1566,7 +1569,7 @@ body.no-motion .pulse { animation: none; }
 .story-board:not(.open) { display: none; }
 .story-board.open { transform: none; animation: board-in .25s var(--ease) both; }
 @keyframes board-in { from { transform: translateX(40%); opacity: .4; } }
-.story-board-head { position: sticky; top: -.8rem; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .4rem 0; background: var(--paper); }
+.story-board-head { position: sticky; top: -.8rem; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .4rem 0; background: var(--paper); }
 .story-board-head h2 { margin: 0; font-size: var(--step-1); }
 .story-board #solo-next, .story-board .zone-divider { display: none; }
 body.no-motion .story-board { transition: none; }
@@ -1639,7 +1642,7 @@ body.game-mode .screen { padding-top: .5rem; }
 .vn-tally span { flex: 1; display: grid; text-align: center; padding: .35rem; border: 2px solid #fffaee; border-radius: 8px; }
 .vn-tally strong { font: 400 1.8rem/1 var(--font-display); color: var(--accent); }
 .vn-tally small { font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; }
-.vn-splash-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.vn-splash-actions { margin-top: .8rem; display: flex; flex-wrap: wrap; gap: .5rem; }
 .vn-splash .vn-title { font-size: var(--step-3, 2.2rem); }
 .vn-splash .btn.ghost { color: #fffaee; border-color: #fffaee; }
 
@@ -1724,3 +1727,60 @@ body.game-mode .toasts { top: calc(64px + env(safe-area-inset-top)); bottom: aut
 .vn .story-pending:not(:empty) { flex: 1 0 auto; justify-content: center; padding: .6rem; border: 3px solid var(--line); border-radius: var(--radius);
   box-shadow: var(--shadow); background: linear-gradient(180deg, #0b1a3d 0%, #1b2f6b 70%, #2a2350 100%); }
 .vn-text.vn-hint { margin-top: .35rem; font-size: .95rem; opacity: .85; }
+
+/* ================================================================ plain-words story parts */
+.ideas { margin: .5rem 0 .2rem; }
+.ideas > p { margin: 0 0 .3rem; }
+.idea-chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chip.idea { white-space: normal; text-align: left; min-height: 40px; border-radius: 14px; font-size: .92rem; line-height: 1.25; }
+.fine { font-size: .8rem; margin: .25rem 0 0; }
+.fine-print { margin-top: .7rem; padding-top: .5rem; border-top: 1px dashed color-mix(in srgb, var(--line) 45%, transparent); }
+.fine-print h4.section { font-size: .8rem; margin: .4rem 0 .15rem; }
+.fine-print .dice-row .die { width: 26px; height: 26px; font-size: .75rem; }
+.vn-fine { margin: .4rem 0 0; font-size: .78rem; line-height: 1.35; color: #cfc8dc; }
+.choice-note { margin: 0 0 .6rem; }
+.vn-meter[role="button"] { cursor: pointer; }
+
+.vn-foes { display: flex; flex-direction: column; gap: .25rem; }
+.vn-foe { display: grid; grid-template-columns: minmax(0, 1fr) 90px auto; align-items: center; gap: .5rem; padding: .25rem .6rem; border: 2px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.vn-foe-name { font-weight: 700; overflow-wrap: anywhere; }
+.vn-foe .vn-bar { height: 9px; border: 2px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--paper-2); }
+.vn-foe .vn-bar > span { display: block; height: 100%; background: var(--danger); }
+.vn-foe strong { font: 400 1.05rem/1 var(--font-display); }
+.vn-foe.down { opacity: .7; }
+
+.vn-goal { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .7rem; padding: .5rem .7rem; border: 2px solid var(--line); border-left: 6px solid var(--good); border-radius: var(--radius); background: var(--panel); }
+.vn-goal-text { flex: 1 1 100%; overflow-wrap: anywhere; }
+.vn-goal.none .vn-goal-text { flex: 1 1 10rem; }
+.vn-goal-steps { display: inline-flex; align-items: center; gap: .45rem; flex: 1 1 auto; }
+.vn-pips { display: inline-flex; gap: 3px; }
+.vn-pips i { width: 12px; height: 12px; border: 2px solid var(--line); border-radius: 50%; background: var(--paper-2); }
+.vn-pips i.on { background: var(--good); }
+.story-choice-text { display: grid; gap: .1rem; min-width: 0; }
+.story-choice-text small { font-size: .85rem; line-height: 1.25; color: var(--muted); }
+.story-choice.primary .story-choice-text small { color: #3a3420; }
+.story-finish { white-space: normal; line-height: 1.25; }
+.story-main:has(.story-pending > .beat.pending) > .vn-goal,
+.story-main:has(.story-pending > .beat.pending) > .story-finish,
+.story-main:has(.story-pending > .beat.pending) > .story-write { display: none; }
+
+/* The cover's barcode sat on the speech balloon; keep the foot of the cover clear for it. */
+.cover { padding-bottom: 3.6rem; }
+/* The round Roll button rises out of the tab bar: the wizard's bar clears it. */
+.wizard-nav { bottom: calc(var(--nav-h) + 34px + env(safe-area-inset-bottom)); }
+.wizard-body { padding-bottom: 6.5rem; }
+@media (min-width: 900px) { .wizard-nav { bottom: 12px; } }
+.attr-use-name small { display: block; font: 400 .85rem/1.25 var(--font-body); letter-spacing: 0; text-transform: none; color: var(--muted); }
+/* With a goal and four cards under it, the picture gives up height so the choices are in view. */
+.story.vn:has(.vn-goal) .vn-scene { min-height: 190px; }
+.story.vn:has(.vn-goal) .vn-stage { flex-grow: 0; }
+.jr-actions[hidden] { display: none; }
+/* A hidden heading must not leave its caption box behind, and the line under Home's button clears its shadow. */
+.sr-only { padding: 0 !important; border: 0 !important; box-shadow: none !important; transform: none !important; min-width: 0 !important; }
+.play-bar .title-play + p { margin-top: .8rem; }
+.story-finish > span { display: grid; gap: .1rem; text-align: left; }
+.story-finish strong { font-weight: inherit; }
+.story-finish { padding-block: .3rem; }
+.story-finish small { font: 400 .8rem/1.3 var(--font-body); letter-spacing: 0; text-transform: none; color: var(--muted); }
+.vn-goal .btn.tiny { flex: 0 0 auto; padding-inline: .55rem; }
+.vn-goal-steps { gap: .35rem; }

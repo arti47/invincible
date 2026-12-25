@@ -1,11 +1,13 @@
 /* UX tasks for `play-bots ux` (adapter.ux): what a person does, by visible label. The newbie plays
    each task three times on the same device (the app reopened in between, its data kept), so every
    task works both from a cold start (one "Play" button) and with a hero (the title screen's
-   "Start issue #N" / "Continue issue #N"); u.attempt and u.sees() pick the right way in.     */
+   "Start issue #N" / "Continue issue #N" / "Carry on: <the crisis>"); u.attempt and u.sees() pick the right way in.     */
 
 /** Into the story from wherever the app opened. */
 async function openStory(u) {
   if (await u.sees("Menu")) return;                                  // already in the story
+  if (await u.sees("Carry on: ")) return u.tap("Carry on: ");
+  if (await u.sees("Keep playing")) return u.tap("Keep playing");
   if (await u.sees("Continue issue")) return u.tap("Continue issue");
   if (await u.sees("Start issue")) return u.tap("Start issue");
   if (await u.sees("Next issue")) return u.tap("Next issue");

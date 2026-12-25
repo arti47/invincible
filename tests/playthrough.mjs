@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
-const PORT = 8124;
+const PORT = Number(process.env.PORT) || 8124;   // set PORT to run several seeds side by side
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css",
   ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
 
@@ -464,7 +464,7 @@ const run = async () => {
   say("beat", "COMING BACK NEXT WEEK");
   await goto(page, "home");
   const back = await page.evaluate(() => document.querySelector("#screen").textContent);
-  const foothold = /last time|still out there|crisis level|continue/i.test(back);
+  const foothold = /last time|still out there|crisis level|continue|carry on: /i.test(back);
   say("app", foothold ? "Home picks up where the session left off." : "Home says nothing about last time.");
   if (!foothold) problems.push("Returning after a session, Home gives no foothold to resume from.");
 

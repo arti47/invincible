@@ -2178,7 +2178,7 @@ const run = async () => {
     return {
       offersCounter: /Counterattack for/.test(body),
       namesTheOptOut: /Don't apply it/.test(body),
-      warnsWhenUnapplied: /No damage applied/.test(body),
+      warnsWhenUnapplied: /Not applied: /.test(body),
     };
   });
   ok("the attack dialog offers the counterattack it tells you about",
@@ -2481,7 +2481,7 @@ const run = async () => {
     Sheet.openAttributeGuide();
     await new Promise((r) => setTimeout(r, 150));
     const rows = Array.from(document.querySelectorAll(".modal .attr-use"));
-    const names = rows.map((r) => r.querySelector(".attr-use-name")?.textContent);
+    const names = rows.map((r) => r.querySelector(".attr-use-name")?.firstChild?.textContent);
     const pools = rows.map((r) => r.querySelector(".attr-use-pool")?.textContent);
     // FIGHTING 7 with a -2 crit must read 5, not 7
     const fighting = pools[0];
@@ -2645,7 +2645,7 @@ const run = async () => {
     await new Promise((r) => setTimeout(r, 200));
     const askedWhat = (document.querySelector(".modal")?.getAttribute("aria-label") || "");
     const enemyChoices = Array.from(document.querySelectorAll(".modal .choice")).map((c) => c.textContent);
-    Array.from(document.querySelectorAll(".modal .choice")).find((c) => /Roll one from the book/.test(c.textContent)).click();
+    Array.from(document.querySelectorAll(".modal .choice")).find((c) => /^Pick for me/.test(c.textContent)).click();
     await new Promise((r) => setTimeout(r, 300));
     const combat = Store.getCombat();
     const sides = (combat?.combatants || []).map((c) => c.side);
@@ -2662,9 +2662,9 @@ const run = async () => {
   });
   ok("step 6 allows established facts instead of the threat table",
     steps12.revealedLabels.includes("I know what this is"), steps12.revealedLabels.join(" | "));
-  ok("step 9 asks what you are facing", /What are you facing/.test(steps12.askedWhat), steps12.askedWhat);
+  ok("step 9 asks what you are facing", /Who is your hero up against/.test(steps12.askedWhat), steps12.askedWhat);
   ok("it offers the book's list, your own name, or nothing yet",
-    steps12.enemyChoices.some((c) => /Roll one from the book/.test(c))
+    steps12.enemyChoices.some((c) => /^Pick for me/.test(c))
       && steps12.enemyChoices.some((c) => /Name it myself/.test(c))
       && steps12.enemyChoices.some((c) => /Nothing yet/.test(c))
       && steps12.enemyChoices.length > 5,
@@ -3026,8 +3026,8 @@ const run = async () => {
     document.querySelector("#solo-next .btn.primary")?.click(); await wait(150);
     const choices = Array.from(top()?.querySelectorAll(".choice") || []).map((c) => c.textContent);
     out.engageOpens = /How close/.test(top()?.querySelector(".modal-title")?.textContent || "");
-    out.rollFirst = /^Unsure/.test(choices[0] || "");
-    pick(/^Unsure/)?.click(); await wait(200);
+    out.rollFirst = /^Pick for me/.test(choices[0] || "");
+    pick(/^Pick for me/)?.click(); await wait(200);
     out.timerStarted = JSON.parse(localStorage.getItem(KEY)).timers.length === 1;
     // "I tried something risky" opens the attribute guide
     document.querySelector("#solo-next .btn.primary")?.click(); await wait(150);
@@ -3040,7 +3040,7 @@ const run = async () => {
     pick(/A fight broke out/)?.click(); await wait(150);
     out.allyAsk = /fighting or in danger alongside/.test(top()?.textContent || "");
     pick(/^NoJust me/)?.click(); await wait(150);
-    pick(/Roll one from the book/)?.click(); await wait(300);
+    pick(/^Pick for me/)?.click(); await wait(300);
     const c = Store.getCombat();
     out.fight = location.hash === "#/story" && !!c?.active && c.combatants.some((x) => x.side === "adversary");
     Store.clearCombat();
@@ -3066,7 +3066,7 @@ const run = async () => {
     localStorage.setItem(KEY, JSON.stringify(st));
     location.hash = "#/home"; location.hash = "#/solo"; await wait(250);
     Array.from(document.querySelectorAll("#screen button")).find((b) => b.textContent.trim() === "Resolve crisis")?.click(); await wait(120);
-    Array.from(top()?.querySelectorAll(".modal-actions .btn") || []).find((b) => b.textContent === "Resolve")?.click(); await wait(200);
+    Array.from(top()?.querySelectorAll(".modal-actions .btn") || []).find((b) => b.textContent === "Close the crisis")?.click(); await wait(200);
     const after = JSON.parse(localStorage.getItem(KEY));
     const cleared = !after.alert && after.alertParts === null;
     // engaging a crisis with no objective asks for one
@@ -3075,8 +3075,8 @@ const run = async () => {
     localStorage.setItem(KEY, JSON.stringify(after));
     location.hash = "#/home"; location.hash = "#/solo"; await wait(250);
     document.querySelector("#solo-next .btn.primary")?.click(); await wait(120);
-    Array.from(top()?.querySelectorAll(".choice") || []).find((c) => /^Unsure/.test(c.textContent))?.click(); await wait(250);
-    const asks = /Set an objective/.test(top()?.querySelector(".modal-title")?.textContent || "");
+    Array.from(top()?.querySelectorAll(".choice") || []).find((c) => /^Pick for me/.test(c.textContent))?.click(); await wait(250);
+    const asks = /Set your hero's goal/.test(top()?.querySelector(".modal-title")?.textContent || "");
     document.querySelectorAll(".modal-backdrop").forEach((m) => m.remove());
     if (saved) localStorage.setItem(KEY, saved); else localStorage.removeItem(KEY);
     location.hash = "#/home"; await wait(150);
@@ -4020,7 +4020,7 @@ const run = async () => {
   });
   ok("ending: a sitting can be closed mid-crisis, not only after resolving one", stopping.offered);
   ok("ending: stopping mid-crisis explains it differs from heading home",
-    /Head home instead/.test(stopping.dialog || ""), (stopping.dialog || "").slice(0, 100));
+    /saved exactly as it is now/.test(stopping.dialog || "") && /carry on/.test(stopping.dialog || ""), (stopping.dialog || "").slice(0, 100));
   ok("ending: stopping keeps the crisis in flight so the next sitting resumes it",
     stopping.keptTimers === 1 && stopping.keptLevel === 5 && stopping.keptAlert === true,
     JSON.stringify(stopping));
@@ -4378,12 +4378,18 @@ const run = async () => {
       objectives: [{ id: "o1", name: "Stop it", status: "manageable", karma: 2 }], encounter: null, mode: "alert", log: [], awaitingSocial: false, resolved: 0 }));
     location.hash = "#/home"; location.hash = "#/solo"; await wait(250);
     document.querySelector("#solo-next .btn.primary")?.click(); await wait(150);
-    pick(/^Unsure/)?.click(); await wait(250);
-    out.asked = /Who else is in this/.test(top()?.textContent || "");
+    pick(/^Pick for me/)?.click(); await wait(250);
+    // No box about who else is there up front: the first move that needs to know asks it.
+    out.quietStart = !top();
+    location.hash = "#/home"; location.hash = "#/solo"; await wait(250);
+    const S = await import("/src/solo.js");
+    S.soloActions.move(document.querySelector("#screen"), "zone"); await wait(200);
+    out.asked = /Could enemies be around here/.test(top()?.textContent || "");
     out.options = Array.from(top()?.querySelectorAll(".choice") || []).length;
-    pick(/^Enemies could be hiding/)?.click(); await wait(200);
+    pick(/^Yes — enemies could be hiding/)?.click(); await wait(200);
     pick(/^All clear/)?.click(); await wait(250);
     out.encounterStarted = !!JSON.parse(localStorage.getItem(KEY)).encounter;
+    document.querySelectorAll(".modal-backdrop").forEach((m) => m.remove());
     // Step-4 card names what is not running (allies here) and offers it
     location.hash = "#/home"; location.hash = "#/solo"; await wait(250);
     const nr = document.querySelector("#solo-next .not-running")?.textContent || "";
@@ -4407,7 +4413,7 @@ const run = async () => {
     location.hash = "#/home"; await wait(150);
     return out;
   });
-  ok("solo: engaging a crisis asks who else is in it (just me / a group / hidden enemies)", whoElse.asked && whoElse.options === 3, JSON.stringify(whoElse));
+  ok("solo: engaging asks nothing about who else is there; the first move that needs to know does", whoElse.quietStart && whoElse.asked && whoElse.options === 3, JSON.stringify(whoElse));
   ok("solo: choosing hidden enemies starts the encounter timer", whoElse.encounterStarted, JSON.stringify(whoElse));
   ok("solo: the step-4 card names the timer that is not running, and only that one", whoElse.notRunningAllies, JSON.stringify(whoElse));
   ok("solo: an off-screen ally group is checked before the sitting closes, then owed again next time",
@@ -4613,7 +4619,7 @@ const run = async () => {
     const choice = (re) => Array.from(document.querySelectorAll(".modal .choice")).find((c) => re.test(c.textContent));
     const out = {
       zoneHint: choice(/I moved to a new place/)?.textContent || "",
-      milestoneHint: choice(/Something moved my objective/)?.textContent || "",
+      milestoneHint: choice(/I got closer to my goal/)?.textContent || "",
       goal: !!choice(/I set my hero a goal/), danger: !!choice(/A danger went off/),
     };
     // A move that rolls crisis timers with none running offers to start one first.
@@ -4631,10 +4637,10 @@ const run = async () => {
     if (before === null) localStorage.removeItem("invincible:solo"); else localStorage.setItem("invincible:solo", before);
     return out;
   });
-  ok("solo: a move names any timer it needs that is not running", /No encounter timer or crisis timer running/.test(didStart.zoneHint) && !/running — you'll be asked/.test(didStart.milestoneHint), JSON.stringify(didStart));
+  ok("solo: a move names any timer it needs that is not running", /asks first about hidden enemies and a new danger/.test(didStart.zoneHint) && !/asks first/.test(didStart.milestoneHint), JSON.stringify(didStart));
   ok("solo: setting a goal and a new danger are moves that start a timer", didStart.goal && didStart.danger, JSON.stringify(didStart));
-  ok("solo: a move that rolls crisis timers with none running offers to start one", /No crisis timer is running/.test(didStart.crisisAsk), JSON.stringify(didStart));
-  ok("solo: reporting a new danger opens the crisis-timer dialog", /proximity|How close|timer/i.test(didStart.dangerOpens) && !/What did your hero just do/.test(didStart.dangerOpens), didStart.dangerOpens.slice(0, 120));
+  ok("solo: a move that rolls crisis timers with none running offers to start one", /Start a new danger\?/.test(didStart.crisisAsk), JSON.stringify(didStart));
+  ok("solo: reporting a new danger opens the crisis-timer dialog", /A new danger/i.test(didStart.dangerOpens) && !/What did your hero just do/.test(didStart.dangerOpens), didStart.dangerOpens.slice(0, 120));
 
   // Cross-links, third pass: a new hero hands over to play, glossary words lead to the screen that
   // runs them, and a stressed-out solo hero on the sheet is pointed at the rally the sheet lacks.
@@ -4970,7 +4976,7 @@ const run = async () => {
     out.beatButtons = Array.from(document.querySelectorAll("#screen .story-pending .beat.pending .beat-actions .btn")).map((b) => b.textContent);
     const open = J.openSession();
     const first = J.load().entries.filter((e) => e.sessionId === open?.id).sort((a, b) => a.seq - b.seq)[0];
-    out.firstEntry = first?.text || "";
+    out.firstEntry = first?.text || ""; out.firstFine = first?.detail?.fine || "";
     // The stream is the open session: one beat per entry for this hero.
     out.later = Array.from(document.querySelectorAll("#screen .story-pending .beat.pending .beat-actions .btn")).find((b) => /Later/.test(b.textContent));
     out.later?.click(); out.later = !!out.later; await wait(300);
@@ -5012,7 +5018,7 @@ const run = async () => {
     const n0 = J.load().entries.length;
     const live = C.combatActions?.combat() || null; const t = live?.combatants.find((x) => x.side === "adversary");
     if (t) C.applyAttackDamage(t, 999, live, []);
-    out.damageLine = J.load().entries.length === n0 + 1 && /broken|damage/i.test(J.load().entries.slice(-1)[0].text);
+    out.damageLine = J.load().entries.length === n0 + 1 && /out of the fight|loses \d+ Health/i.test(J.load().entries.slice(-1)[0].text);
     await go("story");
     out.won = Array.from(document.querySelectorAll("#screen .story-choice")).map((b) => b.textContent);
     localStorage.removeItem("invincible:combat");
@@ -5036,7 +5042,7 @@ const run = async () => {
   ok("the story holds status, the record, a write box, choices and the board", story.parts.every(Boolean), JSON.stringify(story.parts));
   ok("with nothing happening, the story offers one choice: sound the alert", JSON.stringify(story.step0) === '["alert"]', JSON.stringify(story.step0));
   ok("a chooser stays a dialog; the result lands in the story as a beat with its buttons", story.chooserIsDialog && story.resultIsBeat && story.beatButtons.some((b) => /event check/i.test(b)), JSON.stringify(story));
-  ok("the alert is the session's first entry", /^New crisis alert/.test(story.firstEntry), story.firstEntry);
+  ok("the alert is the session's first entry", /^Crisis alert/.test(story.firstFine), story.firstEntry);
   ok("the story is the open journal session, one beat per entry", story.later && story.beats[0] === story.beats[1] && story.beats[0] > 0, JSON.stringify(story.beats));
   ok("writing lands in the session as a beat and the next question moves on", story.noteBeat && story.noteInSession && story.q1 !== story.q2 && /And then/.test(story.q2), `${story.q1} → ${story.q2}`);
   ok("mid-crisis the story offers 2–4 moves plus 'Something else'", story.play.length >= 2 && story.play.length <= 4 && story.play.includes("zone") && story.somethingElse, JSON.stringify(story.play));
@@ -5081,7 +5087,7 @@ const run = async () => {
       && getComputedStyle(document.querySelector("#resource-header")).display === "none";
     out.scenes = document.querySelectorAll("#screen .vn-scene").length;
     const cards = Array.from(document.querySelectorAll("#screen .story-choice"));
-    out.cards = cards.length > 0 && cards.every((b) => b.querySelector(".choice-ico svg") && !b.querySelector(".small") && b.getAttribute("title"));
+    out.cards = cards.length > 0 && cards.every((b) => b.querySelector(".choice-ico svg") && b.getAttribute("title"));
     // The balloon: the write box is closed until the balloon is tapped.
     const write = document.querySelector("#screen .story-write");
     out.writeClosed = getComputedStyle(write).display === "none";
@@ -5112,6 +5118,7 @@ const run = async () => {
     const c = Store.activeCharacter(); c.state.health = Math.max(1, c.state.health - 2); Store.saveCharacter(c); await wait(300);
     out.hit = !!document.querySelector("#screen .vn-hit") || document.body.classList.contains("no-motion");
     // Closing the session brings up the issue-end splash; Next issue puts the choices back.
+    localStorage.setItem("invincible:solo", JSON.stringify({ ...JSON.parse(localStorage.getItem("invincible:solo")), alert: "", alertParts: null, crises: [], timers: [], eventChecks: 0, resolved: 0, awaitingSocial: false }));
     J.endSession(); await wait(300);
     const splash = document.querySelector("#screen .vn-splash");
     out.splash = !!splash && /Issue #\d+ complete/.test(splash.textContent) && !document.querySelector("#screen .story-choices");
@@ -5121,7 +5128,7 @@ const run = async () => {
     location.hash = "#/home"; await wait(300);
     out.leftGame = !document.body.classList.contains("game-mode") && getComputedStyle(document.querySelector("#bottom-nav")).display !== "none";
     // Home with a hero is a title screen: cover, one button into the game, no roster.
-    out.home = { cover: !!document.querySelector("#screen .cover"), play: /Start issue|Continue issue/.test(document.querySelector("#screen .play-bar .title-play")?.textContent || ""),
+    out.home = { cover: !!document.querySelector("#screen .cover"), play: /Start issue|Continue issue|Carry on/.test(document.querySelector("#screen .play-bar .title-play")?.textContent || ""),
       roster: !!document.querySelector("#screen .char-list"), primaries: document.querySelectorAll("#screen .btn.primary").length };
     location.hash = "#/more"; await wait(250);
     out.heroesTile = !!document.querySelector('#screen .more-tile[data-path="heroes"]');
@@ -5156,7 +5163,7 @@ const run = async () => {
   ok("cold Play switches Crisis Mode on, makes a hero and opens the story", vn.cold.solo && vn.cold.hash === "#/story" && vn.cold.active, JSON.stringify(vn.cold));
   ok("the story is game mode: no tab bar, no resource bar", vn.gameMode);
   ok("the stage shows one scene at a time", vn.scenes === 1, String(vn.scenes));
-  ok("choices are icon cards with their detail off screen", vn.cards);
+  ok("choices are icon cards, each saying in a line what it does", vn.cards);
   ok("writing waits behind the balloon and lands as the scene", vn.writeClosed && vn.writeOpens && /Rain on the rooftops/.test(vn.sceneText), JSON.stringify([vn.writeClosed, vn.writeOpens, vn.sceneText]));
   ok("the menu holds the story so far, the board, the dice guide and the rarer moves", vn.menuOpen && ["Story so far", "Timers & crises", "Which dice do I roll?", "Something else…"].every((l) => vn.menuItems.includes(l)), JSON.stringify(vn.menuItems));
   ok("the story so far holds the session's beats, and Escape closes it", vn.backlog && vn.escape, JSON.stringify([vn.backlog, vn.escape, vn.modalLeft]));
@@ -5364,7 +5371,7 @@ const run = async () => {
     await pick(/^Slugfest/); await pick(/No defence/); await pick(/Neither/);
     await wait(300);
     const atk = document.querySelector(".modal-backdrop .modal");
-    out.pushOffered = Array.from(atk?.querySelectorAll("button") || []).some((b) => /Push the roll/.test(b.textContent));
+    out.pushOffered = Array.from(atk?.querySelectorAll("button") || []).some((b) => /Push: try again/.test(b.textContent));
     out.atkText = (atk?.textContent || "none").slice(0, 300);
     Math.random = origRandom;
     clearModals();
@@ -5375,7 +5382,7 @@ const run = async () => {
     await wait(200);
     await pick(/^Slugfest/); await pick(/No defence/); await pick(/Neither/); await wait(300);
     out.npcPushSeen = !!document.querySelector(".modal-backdrop .modal [data-bot=attack-roll]");
-    out.npcPush = Array.from(document.querySelectorAll(".modal-backdrop .modal button")).some((b) => /Push the roll/.test(b.textContent));
+    out.npcPush = Array.from(document.querySelectorAll(".modal-backdrop .modal button")).some((b) => /Push: try again/.test(b.textContent));
     clearModals();
     if (cBefore === null) localStorage.removeItem("invincible:combat"); else localStorage.setItem("invincible:combat", cBefore);
 
@@ -5425,6 +5432,213 @@ const run = async () => {
   ok("Home's 'Last time' quotes the latest session, not the oldest", /latest one/.test(wt.lastTime) && !/old one/.test(wt.lastTime), wt.lastTime.slice(0, 200));
   ok("the karma dialog points to Heroes & team for a team", wt.teamLink);
   ok("karma you cannot afford is refused before the dialog asks what you buy", !wt.karmaPrompt && /Not enough karma/.test(wt.karmaToast), JSON.stringify([wt.karmaPrompt, wt.karmaToast]));
+
+  section("What confused beginners (v102)");
+  {
+    // Two people who had never played read every screen (§12.12). One check per problem they hit,
+    // pressed the way they pressed it: a cold Play, then the story, by the words on the buttons.
+    const p3 = await context.newPage();
+    p3.setDefaultTimeout(4000);
+    p3.on("pageerror", (e) => consoleErrors.push(String(e)));
+    await p3.goto(base); await p3.waitForFunction(() => document.body.dataset.ready === "true", { timeout: 15000 });
+    await p3.evaluate(() => { localStorage.clear(); localStorage.setItem("invincible:setting:noMotion", "true"); });
+    await p3.reload(); await p3.waitForFunction(() => document.body.dataset.ready === "true", { timeout: 15000 });
+    const press = async (re, scope = "") => {
+      const hit = await p3.evaluate(([src, sc]) => {
+        const re2 = new RegExp(src);
+        const root = document.querySelector(".modal-backdrop:last-of-type") || document.querySelector(".beat.pending") || document;
+        const b = [...(sc ? document.querySelectorAll(sc) : root.querySelectorAll("button, a"))].find((x) => x.offsetParent !== null && re2.test(x.textContent.trim()));
+        b?.click(); return !!b;
+      }, [re.source, scope]);
+      await p3.waitForTimeout(260);
+      return hit;
+    };
+    const dice = (...d) => p3.evaluate((x) => { window.__pbDice = x; }, d);
+    const text = (sel) => p3.evaluate((s) => [...document.querySelectorAll(s)].filter((x) => x.offsetParent !== null).map((x) => x.textContent).join(" | "), sel);
+    const keys = () => p3.evaluate(() => [...document.querySelectorAll(".story-choice")].filter((b) => b.offsetParent !== null).map((b) => b.dataset.choice));
+    const clearToasts = () => p3.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.remove()));
+    const board = (patch) => p3.evaluate((x) => { const k = "invincible:solo"; localStorage.setItem(k, JSON.stringify({ ...(JSON.parse(localStorage.getItem(k)) || {}), ...x })); document.dispatchEvent(new CustomEvent("solo-changed")); }, patch);
+
+    await p3.click("[data-bot=play-first-issue]"); await p3.waitForTimeout(500); await clearToasts();
+    const cover = await text(".vn-caption");
+    ok("the first screen says who makes up the story", /The app rolls the dice.*You say what happens/.test(cover), cover);
+    await p3.click(".vn-balloon"); await p3.waitForTimeout(150);
+    const ideas = await p3.evaluate(() => { const c = [...document.querySelectorAll(".story-write .chip.idea")]; c[0]?.click(); return { n: c.length, first: c[0]?.textContent, value: document.querySelector(".story-text").value }; });
+    ok("the writing box offers ready lines to tap", ideas.n >= 2 && ideas.first === ideas.value, JSON.stringify(ideas));
+    await p3.evaluate(() => { const t = document.querySelector(".story-text"); t.value = ""; t.dispatchEvent(new Event("input")); }); await press(/^Not now$/, ".story-write button");
+
+    await press(/^Sound the crisis alert/); await press(/^Pick for me/);
+    await dice(4, 4); await press(/^Make the event check$/);
+    await press(/^Take on a crisis$/);
+    const close = await text(".modal");
+    ok("'How close?' names the danger, leads with Pick for me and says how long", /How close is the danger/.test(close) && /The danger: /.test(close) && /Pick for me.*Plenty of time.*Nearly here/.test(close), close.slice(0, 200));
+    await press(/^Pick for me/);
+    ok("the next question is the goal, already filled in", /goal/i.test(await text(".modal-title")) && await p3.evaluate(() => document.querySelector(".modal [data-bot=prompt-input]").value.length > 3));
+    await press(/^OK$/); await press(/^Manageable/);
+    ok("after the goal nothing else pops up", await p3.evaluate(() => !document.querySelector(".modal-backdrop") && !document.querySelector(".beat.pending")));
+    const goal = await text(".vn-goal");
+    ok("the goal, its steps and the button that moves it are on the story screen", /Your goal: .*4 steps to go.*I got closer to my goal/.test(goal), goal);
+    ok("the way to finish a crisis is in sight", /The danger is dealt with: close the crisis/.test(await text(".story-finish")));
+
+    await dice(6, 1, 3, 4, 4); await press(/^I got closer to my goal$/);
+    const cancelled = await text(".beat.pending");
+    ok("a 6 cancelled by a 1 says so", /Your 6 was cancelled by a 1/.test(cancelled), cancelled.slice(0, 200));
+    await press(/^OK$/);
+
+    // The danger strikes: said plainly, with ideas, no step backwards, and every button does something.
+    await board({ timers: [{ id: "t1", name: "The dam breaks.", proximity: "imminent" }], crises: [], skipEncounterPrompt: true, crisisLevel: 0 });
+    await p3.waitForTimeout(200);
+    await dice(6, 6, 6, 6); await press(/^Search or work at it/);
+    const strike = await text(".beat.pending");
+    ok("when the clock runs out it says the danger strikes, that it is not the end, and offers ideas", /The danger strikes/.test(strike) && /not the end/.test(strike) && !/IT HAPPENS/.test(strike) && await p3.evaluate(() => document.querySelectorAll(".beat.pending .chip.idea").length >= 2), strike.slice(0, 200));
+    ok("only what was really rolled is listed", /The app rolled for: the danger's clock\./.test(strike) && !/hidden enemies|Encounter check/.test(strike), strike.slice(-160));
+    ok("the plain sentence comes before the dice", strike.indexOf("The danger strikes") < strike.indexOf("dice,") && /dice, \d+ six/.test(strike));
+    await press(/^OK$/);
+    const after = { keys: await keys(), step: await text(".story-stat") };
+    ok("after the danger strikes the step does not go back, and the moves are ones that work", /4\/6/.test(after.step) && after.keys[0] === "event" && !after.keys.includes("engage"), JSON.stringify(after));
+    ok("the question under it is about the danger striking", /danger strikes/i.test(await text(".vn-balloon")), await text(".vn-balloon"));
+    await dice(4, 4); await press(/^See what happens next/);
+    ok("See what happens next does something", /All quiet/.test(await text(".beat.pending")));
+    await press(/^OK$/);
+    // The old dead button, called with nothing pending, now rolls instead of scrolling to an empty list.
+    await p3.evaluate(() => { document.querySelectorAll(".beat.pending .btn").forEach((b) => b.click()); document.querySelectorAll(".modal-backdrop").forEach((m) => m.remove()); });
+    const engage = await p3.evaluate(async () => { localStorage.setItem("invincible:solo", JSON.stringify({ ...JSON.parse(localStorage.getItem("invincible:solo")), crises: [] })); const S = await import("/src/solo.js"); window.__pbDice = [4, 4]; S.soloActions.engage(document.querySelector(".story-board-solo")); await new Promise((r) => setTimeout(r, 200)); const t = !!document.querySelector(".beat.pending, .modal-backdrop"); document.querySelector(".beat.pending .btn")?.click(); return t; });
+    await clearToasts(); await p3.evaluate(async () => { const S = await import("/src/solo.js"); window.__pbDice = [4, 4]; S.soloActions.eventCheck(document.querySelector(".story-board-solo")); }); await p3.waitForTimeout(250);
+    const toldOff = await text(".toast"); await p3.evaluate(() => { document.querySelectorAll(".beat.pending .btn").forEach((b) => b.click()); });
+    ok("an event check at any step is never told off as out of sequence", !/sequence/i.test(toldOff), toldOff);
+    ok("taking on a crisis when none is waiting finds the next one instead of doing nothing", engage);
+    await p3.waitForTimeout(200);
+
+    // Stop part way: to be continued, saved, the same issue, carry on.
+    await p3.click(".vn-menu-btn"); await press(/^Stop for tonight$/, ".vn-menu-item"); await press(/^Stop here$/); await clearToasts();
+    const paused = await text(".vn-splash");
+    ok("stopping part way is 'to be continued' and saved, never 'complete'", /To be continued/.test(paused) && /Saved/.test(paused) && /close the app/.test(paused) && /Keep playing/.test(paused) && !/complete|Next issue/i.test(paused), paused);
+    await press(/^Leave to the title screen$/);
+    const home = await text("#screen");
+    ok("the next day Home says Carry on, with the same issue number", /Carry on: /.test(home) && /#1/.test(home) && !/issue #2/i.test(home), home.slice(0, 260));
+    const capt = await p3.evaluate(() => { const h = document.querySelector("#solo-stage h2.sr-only").getBoundingClientRect(); const b = document.querySelector("#solo-stage .title-play").getBoundingClientRect(), n = document.querySelector("#solo-stage p").getBoundingClientRect(); return { h: [h.width, h.height], gap: n.top - b.bottom }; });
+    ok("Home's card shows no empty yellow label, and its line clears the button's shadow", capt.h[0] <= 1.5 && capt.h[1] <= 1.5 && capt.gap >= 6, JSON.stringify(capt));
+    const barcode = await p3.evaluate(() => { const a = document.querySelector(".cover-barcode")?.getBoundingClientRect(), b = document.querySelector(".cover-balloon")?.getBoundingClientRect(); return !a || !b || b.bottom <= a.top || a.right <= b.left; });
+    ok("the cover's barcode does not cover its speech balloon", barcode);
+    await press(/^Carry on: /);
+    await dice(6, 6, 2, 4, 4); await press(/^I got closer to my goal$/); await press(/^OK$/);
+    ok("carrying on keeps the issue number", await p3.evaluate(async () => { const J = await import("/src/journal.js"); return J.openSession()?.continues === true && J.issueNumber(J.openSession().id) === 1; }));
+
+    // The board's own close button stays on top of the panels it scrolls over.
+    await p3.click(".story-board-btn"); await p3.waitForTimeout(200);
+    const closeOnTop = await p3.evaluate(async () => {
+      const d = document.querySelector(".story-board"), x = d.querySelector(".story-board-close");
+      const bad = [];
+      for (let y = 0; y < Math.min(d.scrollHeight, 2400); y += 20) { d.scrollTop = y; const r = x.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (!x.contains(hit)) bad.push(y); }
+      x.click(); return bad;
+    });
+    ok("the board's X is never covered by a panel's ⓘ", closeOnTop.length === 0, JSON.stringify(closeOnTop.slice(0, 6)));
+
+    // Rolls: the price of trying again, then what it cost; an extra 6 has something to tap.
+    await p3.waitForTimeout(200);
+    const roll = async (...d) => { await dice(...d); await p3.evaluate(async () => { const S = await import("/src/sheet.js"); S.openAttributeGuide(); }); await p3.waitForTimeout(150); await p3.evaluate(() => { const r = [...document.querySelectorAll(".attr-use")][0]; r.open = true; r.querySelector("[data-bot=attr-roll]").click(); }); await p3.waitForTimeout(350); };
+    await p3.evaluate(async () => { const St = await import("/src/store.js"); St.updateCharacter((c) => { c.attributes.fighting = 4; c.attributes.agility = 4; c.attributes.strength = 3; c.state.resolve = 6; c.state.conditions = {}; c.state.crits = []; c.drawbacks = []; c.powers = []; c.talents = []; }); });
+    await roll(2, 2, 2, 2);
+    const miss = await text(".beat.pending");
+    await dice(1, 1, 3, 3); await press(/^Push: try again \(each 1 costs 1 Resolve\)$/);
+    const pushed = await text(".beat.pending");
+    ok("pushing says its price before, and what it cost after", /each 1 costs 1 Resolve/.test(miss) && /cost you 2 Resolve/.test(pushed), pushed.slice(0, 220));
+    await press(/^Done$/);
+    await roll(6, 6, 2, 2);
+    const extra = await p3.evaluate(() => ({ n: document.querySelectorAll(".beat.pending .chip.idea").length, t: document.querySelector(".beat.pending")?.textContent || "" }));
+    ok("an extra 6 is 'something good' with ideas to tap", extra.n >= 2 && /good thing/.test(extra.t), JSON.stringify(extra).slice(0, 200));
+    await p3.evaluate(() => document.querySelector(".beat.pending .chip.idea").click()); await press(/^Done$/);
+    ok("a tapped idea is written into the story", await p3.evaluate(async () => { const J = await import("/src/journal.js"); return J.load().entries.some((e) => e.kind === "note" && e.sessionId === J.openSession()?.id); }));
+
+    // A fight: the app plays the enemy, whose Health is on screen; words and colours follow the hero.
+    await p3.evaluate(async () => {
+      const C = await import("/src/combat.js"), St = await import("/src/store.js");
+      const c = C.startActionScene(); C.joinCombat(c, C.blankCombatant("Brute", { health: 30 }));
+      for (const x of c.combatants) { x.acted = false; x.card = x.side === "hero" ? 9 : 1; if (x.side !== "hero") { x.attrs = { ...x.attrs, fighting: 3, agility: 1 }; x.slugfest = 2; x.armor = 0; } }
+      St.updateCharacter((ch) => { ch.inventory.items = [{ name: "Plate", qty: 1, armor: 5, equipped: true }]; });
+      c.combatants.sort((a, b) => a.card - b.card); St.saveCombat(c); document.dispatchEvent(new CustomEvent("solo-changed"));
+    }); await p3.waitForTimeout(300);
+    ok("the fight shows who you fight and how much Health they have", /Brute.*30 of 30/.test(await text(".vn-foes")), await text(".vn-foes"));
+    ok("on the enemy's turn the first card is letting the app play it", /^Let the app play Brute's turn/.test(await text(".story-choice.primary")), await text(".story-choice.primary"));
+    await dice(6, 2, 2); await press(/^Let the app play Brute's turn/);
+    ok("the app picks the enemy's attack; you are asked only how your hero defends", /^Does .* block\?$/.test(await text(".modal-title")), await text(".modal-title"));
+    await press(/^No defence/);
+    const armor = await p3.evaluate(() => { const o = document.querySelector(".beat.pending .outcome"); return { good: o?.classList.contains("good"), t: o?.textContent }; });
+    ok("a hit the armor stops reads as good news: you lose nothing", armor.good && /You lose nothing/.test(armor.t), JSON.stringify(armor));
+    await press(/^Carry on$/); await clearToasts();
+    ok("and the story says so instead of 'Ouch'", !/Ouch/.test(await text(".vn-caption")) && /loses nothing/.test(await text(".vn-caption")), await text(".vn-caption"));
+    const redHit = await p3.evaluate(async () => {
+      const C = await import("/src/combat.js"), St = await import("/src/store.js"); const c = St.getCombat();
+      for (const x of c.combatants) { x.acted = false; if (x.side === "hero") { x.armor = 0; x.health = 6; } } St.updateCharacter((ch) => { ch.state.health = 6; ch.inventory.items = []; }); St.saveCombat(c); document.dispatchEvent(new CustomEvent("solo-changed")); return !!C;
+    }); await p3.waitForTimeout(250);
+    await dice(6, 2, 2); await press(/^Let the app play Brute's turn/); await press(/^No defence/);
+    const hurt = await p3.evaluate(() => { const o = document.querySelector(".beat.pending .outcome"); return { bad: o?.classList.contains("bad"), t: o?.textContent }; });
+    ok("being hit is red, and says how much Health it takes", redHit && hurt.bad && !/null/.test(hurt.t) && /loses 2 Health/.test(hurt.t), JSON.stringify(hurt));
+    await p3.evaluate(() => { document.querySelectorAll(".beat.pending .btn").forEach((b) => { if (/Don't apply/.test(b.textContent)) b.click(); }); }); await p3.waitForTimeout(200);
+    // Armor on: the heading and the button must name the same number.
+    await p3.evaluate(async () => { const St = await import("/src/store.js"); St.updateCharacter((ch) => { ch.inventory.items = [{ name: "Vest", qty: 1, armor: 1, equipped: true }]; }); const c = St.getCombat(); for (const x of c.combatants) x.acted = false; St.saveCombat(c); document.dispatchEvent(new CustomEvent("solo-changed")); }); await p3.waitForTimeout(250);
+    await dice(6, 2, 2); await press(/^Let the app play Brute's turn/); await press(/^No defence/);
+    const same = await p3.evaluate(() => { const b = document.querySelector(".beat.pending [data-bot-primary]"); return { head: document.querySelector(".beat.pending .outcome")?.textContent, btn: b?.textContent }; });
+    ok("with armor on, the button names the Health really lost, like the heading", /loses 1 Health/.test(same.head) && same.btn === "Apply 1 damage", JSON.stringify(same));
+    await press(/^Apply/); await clearToasts();
+    ok("the question after being hit is about the hero", /Your hero is hurt/.test(await text(".vn-balloon")), await text(".vn-balloon"));
+    // The hero's turn: Double Damage changes the button too, and the question is about the enemy.
+    await dice(6, 6, 2, 2); await press(/attacks/, ".story-choice"); await press(/^Slugfest/); await press(/^No defence/);
+    for (let i = 0; i < 3; i++) if (await p3.evaluate(() => !!document.querySelector(".modal .choice"))) await p3.evaluate(() => [...document.querySelectorAll(".modal .choice")].pop().click()), await p3.waitForTimeout(200);
+    const dd = await p3.evaluate(() => { const b = () => document.querySelector(".beat.pending [data-bot-primary]")?.textContent; const n = (t) => Number(/\d+/.exec(t || "")?.[0]); const one = b(); [...document.querySelectorAll(".beat.pending .chip")].find((c) => /Double Damage/.test(c.textContent))?.click(); return { one: n(one), two: n(b()), head: n(document.querySelector(".beat.pending .outcome")?.textContent) }; });
+    ok("choosing Double Damage changes the button to match the heading", dd.two > dd.one && dd.two === dd.head, JSON.stringify(dd));
+    await press(/^Apply/); await clearToasts();
+    ok("the question after hurting the enemy is not 'how does your hero take it'", !/Your hero is hurt|take it/.test(await text(".vn-balloon")), await text(".vn-balloon"));
+    // Knocked out is not dead, and the next screen says how to heal.
+    const out = await p3.evaluate(async () => {
+      const C = await import("/src/combat.js"), St = await import("/src/store.js"); const c = St.getCombat(); const me = c.combatants.find((x) => x.side === "hero");
+      St.updateCharacter((ch) => { ch.state.health = 1; ch.state.crits = []; }); window.__pbDice = [3]; C.applyAttackDamage(St.getCombat().combatants.find((x) => x.id === me.id), 2, St.getCombat(), []);
+      await new Promise((r) => setTimeout(r, 300)); return document.querySelector(".vn-caption").textContent; });
+    ok("0 Health reads as knocked out, not dead, with the injury named", /knocked out, not dead\. The story goes on\. Injury: /.test(out) && !/BROKEN/.test(out), out);
+    await clearToasts(); await press(/^Your side is down: carry on/); await clearToasts();
+    const heal = await text(".vn-caption");
+    ok("after a lost fight the story says how to heal", /comes round/.test(heal) && /To heal the rest: /.test(heal), heal);
+    ok("the fight's end offers what the danger did as a card, not a message naming a missing button", (await keys())[0] === "meanwhile", JSON.stringify(await keys()));
+
+    // Closing the crisis, home, and reading it back.
+    await press(/^The danger is dealt with/); await press(/^Close the crisis$/); await clearToasts();
+    ok("after the crisis is closed the question fits", /dealt with/.test(await text(".vn-balloon")), await text(".vn-balloon"));
+    await press(/^Play a quiet scene/); await press(/^A brief scene/);
+    ok("the quiet scene has lines to tap", await p3.evaluate(() => document.querySelectorAll(".beat.pending .chip.idea").length >= 2));
+    await press(/^Done$/); await press(/^Head home/); await press(/^Rest and recover$/); await press(/^(Done|Later)$/); await clearToasts();
+    const end = await text(".vn-splash");
+    ok("a finished issue is complete, numbered 1, and says it is saved", /Issue #1 complete/.test(end) && /Saved/.test(end) && /Next issue/.test(end), end);
+    await press(/^Read this issue$/); await p3.waitForTimeout(200);
+    const read = await p3.evaluate(() => { const c = document.querySelector(".session.reading"); const t = c?.textContent || ""; return { open: !!c?.querySelector(".jr-entry"), order: t.indexOf("What you wrote") >= 0 && t.indexOf("What you wrote") < t.indexOf("Everything that happened"), acts: [...document.querySelectorAll(".jr-actions[hidden]")].every((a) => getComputedStyle(a).display === "none") }; });
+    ok("Read this issue opens that issue, unfolded, the player's own words first", read.open && read.order, JSON.stringify(read));
+    ok("an entry's buttons really are hidden until it is tapped", read.acts);
+
+    // Words explained where they stand, and the wizard's bar clear of the round Roll button.
+    await p3.evaluate(() => { location.hash = "#/story"; }); await p3.waitForTimeout(400);
+    await p3.evaluate(() => document.querySelector(".vn-meter.resolve").click()); await p3.waitForTimeout(150);
+    ok("tapping Health or Resolve says what the numbers mean", /Resolve: your hero's staying power/.test(await text(".modal")), await text(".modal"));
+    await press(/^Got it$/);
+    await p3.click(".vn-menu-btn"); await press(/^How do I play\?$/, ".vn-menu-item");
+    ok("'How do I play?' answers without leaving the story", await p3.evaluate(() => location.hash === "#/story" && /You say what happens/.test(document.querySelector(".beat.pending, .modal")?.textContent || "")));
+    await p3.evaluate(() => { document.querySelectorAll(".modal-backdrop").forEach((m) => m.remove()); document.body.classList.remove("modal-open"); location.hash = "#/create"; }); await p3.waitForTimeout(400);
+    const bar = await p3.evaluate(() => { let low = 0; for (const y of [0, 400, 1e6]) { window.scrollTo(0, y); low = Math.max(low, document.querySelector(".wizard-nav")?.getBoundingClientRect().bottom || 1e6); } const w = { bottom: low }; const n = document.querySelector("#bottom-nav").getBoundingClientRect(); const f = document.querySelector(".fab"); const top = f && f.offsetParent !== null ? Math.min(n.top, f.getBoundingClientRect().top) : n.top; return { bar: w && Math.round(w.bottom), limit: Math.round(top) }; });
+    ok("wherever the page is scrolled, the wizard's Next / Create bar is in view and clears the tabs and the Roll button", bar.bar && bar.bar <= bar.limit, JSON.stringify(bar));
+    // Second reading: the words two fresh beginners still stumbled on, and the bars that never stuck.
+    const second = await p3.evaluate(async () => {
+      const go = async (h) => { location.hash = h; await new Promise((r) => setTimeout(r, 350)); return document.querySelector("#screen, main")?.innerText || ""; };
+      const comp = await go("#/compendium");
+      window.scrollTo(0, 1500); await new Promise((r) => setTimeout(r, 120));
+      const stick = document.querySelector(".sticky-search, .searchbar")?.getBoundingClientRect().top;
+      window.scrollTo(0, 0);
+      return { stick, comp, sheet: await go("#/sheet") && document.querySelector("#screen, main").textContent, learn: await go("#/learn"), solo: await go("#/solo") };
+    });
+    ok("the search box stays on screen while a long list scrolls", second.stick >= 0 && second.stick < 200, String(second.stick));
+    ok("the look-up list says what it is for", /people, animals, enemies and heroes to look up/i.test(second.comp));
+    ok("the hero page speaks without 'encumbrance' or 'dice pools'", !/encumbrance|passive talents/i.test(second.sheet));
+    ok("the lessons spell out the six short names and the stars", /FTG is fighting/i.test(second.learn) && /of 7 chapters read/i.test(second.learn));
+    ok("the board says what each clock is and who rolls it", /roll this for you/i.test(second.solo) && !/roll as printed/i.test(second.solo));
+    await p3.close();
+  }
 
   section("Layout and keyboard fixes found by the play bots (v100)");
   {

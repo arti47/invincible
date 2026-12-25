@@ -53,7 +53,7 @@ function render() {
       el("div", { class: "wizard-body" }, renderStep(budget)),
       el("div", { class: "wizard-nav" },
         el("button", { class: "btn ghost", disabled: step === 0, onclick: () => { step = Math.max(0, step - 1); render(); } }, "Back"),
-        el("span", { class: "budget", text: `${budget.remaining} attribute point${budget.remaining === 1 ? "" : "s"} left · ${budget.powerSlots}/${budget.rank.powers} power slots` }),
+        el("span", { class: "budget", text: `${budget.remaining} attribute point${budget.remaining === 1 ? "" : "s"} left · ${budget.powerDelta > 0 ? `${budget.powerSlots} power slots, ${budget.powerDelta} of them paid with points` : `${budget.powerSlots}/${budget.rank.powers} power slots`}` }),
         step < STEPS.length - 1
           ? el("button", { class: "btn primary", onclick: () => { step = Math.min(STEPS.length - 1, step + 1); render(); } }, "Next")
           : el("button", { class: "btn primary", "data-bot": "wizard-create", onclick: finish }, "Create hero"))));
@@ -438,7 +438,7 @@ function stepSources() {
     wrap.append(el("h4", { class: "section", text: `${arche.name} suggestions` }));
     const row = el("div", { class: "chiprow" });
     arche.sources.forEach((s) => row.append(el("button", { class: `chip selectable ${current.includes(s) ? "selected" : ""}`, onclick: () => toggleSource(s) }, s)));
-    row.append(el("button", { class: "chip", onclick: () => { toggleSource(arche.sources[d3() - 1]); } }, "Roll D3"));
+    row.append(el("button", { class: "chip", onclick: () => { toggleSource(arche.sources[d3() - 1]); } }, "Pick for me (roll D3)"));
     wrap.append(row);
   }
 
@@ -616,7 +616,7 @@ function stepOccupation() {
     wrap.append(el("h4", { class: "section", text: `${arche.name} suggestions (D3)` }));
     const row = el("div", { class: "chiprow" });
     suggested.forEach((o) => row.append(el("button", { class: `chip selectable ${draft.identity.occupation === o ? "selected" : ""}`, onclick: () => selectOccupation(o) }, o)));
-    row.append(el("button", { class: "chip", onclick: () => selectOccupation(suggested[d3() - 1]) }, "Roll D3"));
+    row.append(el("button", { class: "chip", onclick: () => selectOccupation(suggested[d3() - 1]) }, "Pick for me (roll D3)"));
     wrap.append(row);
   }
   wrap.append(selectField("Occupation",
@@ -638,7 +638,7 @@ function stepOccupation() {
       const has = (draft.identity.keyRelationships || []).some((k) => k.text === rel);
       row.append(el("button", { class: `chip selectable ${has ? "selected" : ""}`, onclick: () => toggleRelationship(rel) }, rel.split(".")[0]));
     });
-    row.append(el("button", { class: "chip", onclick: () => toggleRelationship(occ.relationships[d3() - 1]) }, "Roll D3"));
+    row.append(el("button", { class: "chip", onclick: () => toggleRelationship(occ.relationships[d3() - 1]) }, "Pick for me (roll D3)"));
     wrap.append(row);
     wrap.append(el("div", { class: "hooks" }, el("strong", { text: "Social scene hooks: " }), el("span", { text: occ.hooks.join(" · ") })));
   }
@@ -684,11 +684,11 @@ function stepPersonality() {
 
     wrap.append(selectField("Drive (D3)", arche.drives.map((d) => ({ value: d, label: d })),
       draft.identity.drive, (v) => { draft.identity.drive = v; render(); }, { placeholder: "Choose a drive…" }));
-    wrap.append(el("button", { class: "btn ghost", onclick: () => { draft.identity.drive = arche.drives[d3() - 1]; render(); } }, "Roll D3"));
+    wrap.append(el("button", { class: "btn ghost", onclick: () => { draft.identity.drive = arche.drives[d3() - 1]; render(); } }, "Pick for me (roll D3)"));
 
     wrap.append(selectField("Flaw (D3)", arche.flaws.map((f) => ({ value: f, label: f })),
       draft.identity.flaw, (v) => { draft.identity.flaw = v; render(); }, { placeholder: "Choose a flaw…" }));
-    wrap.append(el("button", { class: "btn ghost", onclick: () => { draft.identity.flaw = arche.flaws[d3() - 1]; render(); } }, "Roll D3"));
+    wrap.append(el("button", { class: "btn ghost", onclick: () => { draft.identity.flaw = arche.flaws[d3() - 1]; render(); } }, "Pick for me (roll D3)"));
   }
 
   wrap.append(el("h4", { class: "section", text: "Or write your own" }));
@@ -722,13 +722,13 @@ function togglePersonality(p) {
 function stepFinish() {
   const wrap = el("div", {});
   const arche = R.findArchetype(draft.identity.archetype);
-  wrap.append(field("Real name", draft.identity.realName, (v) => { draft.identity.realName = v; }));
+  wrap.append(field("Real name (optional)", draft.identity.realName, (v) => { draft.identity.realName = v; }));
   wrap.append(field("Hero name", draft.identity.heroName, (v) => { draft.identity.heroName = v; }));
   if (arche) {
-    wrap.append(selectField(`Suggested hero names — ${arche.name} (D3)`,
+    wrap.append(selectField(`Ideas for a hero name (${arche.name})`,
       arche.names.map((n) => ({ value: n, label: n })), draft.identity.heroName,
       (v) => { draft.identity.heroName = v; render(); }, { placeholder: "Choose a suggested name…" }));
-    wrap.append(el("button", { class: "btn ghost", onclick: () => { draft.identity.heroName = arche.names[d3() - 1]; render(); } }, "Roll D3"));
+    wrap.append(el("button", { class: "btn ghost", onclick: () => { draft.identity.heroName = arche.names[d3() - 1]; render(); } }, "Pick for me (roll D3)"));
   }
   wrap.append(field("Appearance", draft.identity.appearance, (v) => { draft.identity.appearance = v; }, true));
   wrap.append(el("label", { class: "check" },
@@ -745,7 +745,7 @@ function stepFinish() {
   };
   if (v.errors.length) report.append(el("h4", { class: "bad", text: "Not legal yet" }), el("ul", {}, ...v.errors.map(item)));
   if (v.warnings.length) report.append(el("h4", { class: "warn", text: "Warnings" }), el("ul", {}, ...v.warnings.map(item)));
-  if (!v.errors.length && !v.warnings.length) report.append(el("p", { class: "good", text: "Legal build — ready to play." }));
+  if (!v.errors.length && !v.warnings.length) report.append(el("p", { class: "good", text: "Everything fits the rules. Your hero is ready to play." }));
   wrap.append(report);
   return wrap;
 }

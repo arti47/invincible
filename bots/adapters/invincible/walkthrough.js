@@ -7,6 +7,7 @@
    Run: npm run walkthrough [-- --seed N]   (bots/reports/walkthrough/walkthrough.json + shots/)
    Seed search: npm run walkthrough -- --search 1-40 (keeps the seed that covers the most). */
 
+const { PUSH_LABEL } = require("./flows");
 const WT_RULES = {
   // creation (§3.4–3.7)
   "rank": ["Rank sets points, maximum score, power slots and Reputation", "Ch.2 · §3.4"],
@@ -121,12 +122,12 @@ async function chapterCreate(d) {
   await d.rec(CH.create, "Step 6 — Talents and a drawback", { rules: ["talents", "drawbacks", "trade-talent"], note: "Hard Hitter (hero talent), Streetwise (the Investigator's occupation talent, picked here because talents come before occupation in the wizard), Durable (the solo free talent, +2 Health) and Insightful — an extra talent that costs 1 attribute point, paid by the drawback: Obsessed (the man who framed my father) gives 1 point back." });
   await d.press("Next");
   await d.select("Investigator");
-  await d.press("Roll D3", { nth: 1 });               // key relationship
+  await d.press("Pick for me (roll D3)", { nth: 1 });               // key relationship
   await d.rec(CH.create, "Step 7 — Occupation: Investigator", { rules: ["occupation"] });
   await d.press("Next");
   await d.press("Roll both");
-  await d.press("Roll D3", { nth: 0 });
-  await d.press("Roll D3", { nth: 1 });
+  await d.press("Pick for me (roll D3)", { nth: 0 });
+  await d.press("Pick for me (roll D3)", { nth: 1 });
   await d.rec(CH.create, "Step 8 — Personality, drive and flaw", { rules: ["identity"] });
   await d.press("Next");
   await d.type("Dana Reyes", 0);
@@ -157,7 +158,7 @@ async function finishRoll(d, { push = true } = {}) {
     const st = await d.state();
     const who = st.buttons.find((b) => /^(Just me|Nobody|No one|No help)/i.test(b));
     if (who) { await d.press(who); continue; }
-    if (push && st.buttons.includes("Push the roll")) return "pushable";
+    if (push && st.buttons.includes(PUSH_LABEL)) return "pushable";
     break;
   }
   return "done";
@@ -175,11 +176,11 @@ async function chapterSheet(d) {
   await d.tag("attr-roll", { attr: "intuition" }, "Roll INTUITION");
   await finishRoll(d);
   await d.rec(CH.sheet, "An INTUITION roll: six dice", { rules: ["pool-size", "d6-faces", "success-one-six"] });
-  if (await d.has("Push the roll", { exact: true })) {
-    await d.press("Push the roll", { exact: true });
+  if (await d.has(PUSH_LABEL, { exact: true })) {
+    await d.press(PUSH_LABEL, { exact: true });
     await d.rec(CH.sheet, "Pushing the roll", { rules: ["push"], note: "Dice showing 6 or 1 stay; the rest are re-rolled. Every 1 showing afterwards costs 1 stress." });
-    if (await d.has("Push the roll", { exact: true })) {
-      await d.press("Push the roll", { exact: true });
+    if (await d.has(PUSH_LABEL, { exact: true })) {
+      await d.press(PUSH_LABEL, { exact: true });
       await d.rec(CH.sheet, "A second push (Insightful)", { rules: ["double-push", "push"], note: "Insightful lets INTUITION be pushed twice; after the second re-roll each 1 costs 1 stress." });
     }
   }
@@ -276,19 +277,21 @@ async function chapterIssue1(d) {
     await d.press(((await d.state()).buttons.find((b) => !/^(Close|Cancel)$/.test(b))));
   }
   await d.rec(CH.engage, "How close is it?", { rules: ["crisis-start"] });
-  await d.press("Unsure — roll 2D6");
+  await d.press("Pick for me");
   await d.rec(CH.engage, "The crisis timer starts", { rules: ["crisis-start"] });
-  await d.press("Set an objective");
   await d.type("Find out who is behind this");
   await d.press("OK");
   await d.press("Near");
   await d.rec(CH.engage, "An objective: Near, 1 karma", { rules: ["objective-start"] });
-  await d.press("A group is helping");
+  // Allies join when the hero asks for them: from the board.
+  await d.press("Board", { exact: true });
+  await d.press("Add an ally group");
   await d.type("Downtown police officers");
   await d.press("OK");
   await d.press("Strained");
   await d.rec(CH.engage, "The police: an ally group, Strained", { rules: ["ally-start"] });
   await ok(d);
+  await d.tryPress("Close the board");
   await d.tag("balloon", {}, "the speech balloon").catch(() => {});
   if (await d.has("Write it", { exact: true })) {
     await d.type("The call comes in while I'm still in my coat. Whatever this is, somebody wanted it to happen tonight.");
@@ -297,7 +300,7 @@ async function chapterIssue1(d) {
   }
   await d.press("Move somewhere new");
   await d.rec(CH.encounter, "Could enemies be around here?", { rules: ["encounter-start"] });
-  await d.press("Yes — start an encounter timer");
+  await d.press("Yes — enemies could be hiding here");
   await d.press("Closing");
   await ok(d);
   await d.rec(CH.encounter, "Moving: the encounter check", { rules: ["encounter-timer", "crisis-timer"] });
@@ -343,7 +346,7 @@ async function chapterFightStart(d) {
   // What are you facing: a minion group when the threat table offers one, else what it offers.
   if (!(await answerPrompts2(d, ["Gangsters", "Thugs"]))) {
     const st = await d.state();
-    const opt = st.buttons.find((b) => !/^(Close|Cancel|Roll one from the book|Name it myself|Nothing yet)/.test(b));
+    const opt = st.buttons.find((b) => !/^(Close|Cancel|Pick for me|Name it myself|Nothing yet)/.test(b));
     if (opt) await d.press(opt);
   }
   const field = await d.page.evaluate(() => !!window.__wt.scope().querySelector("input"));
@@ -370,7 +373,7 @@ async function attackFlow(d, title, plan) {
     if (/attacks — how\?/.test(t)) { await d.press(plan.kind); continue; }
     if (/whom\?/.test(t)) { await d.press(plan.target); continue; }
     if (/^Does .* (block|dodge)\?/.test(t)) {
-      const want = { oracle: "Let the oracle decide", block: "They block", dodge: "They dodge", none: "No defence" }[plan.defence || "none"];
+      const want = { oracle: "Let the app choose", block: "block it", dodge: "dodge it", none: "No defence" }[plan.defence || "none"];
       await d.press((await d.has(want)) ? want : "No defence"); continue;
     }
     if (/^Weapon\?/.test(t)) { await d.press(plan.weapon || "Unarmed"); continue; }
@@ -385,8 +388,8 @@ async function attackFlow(d, title, plan) {
   if (r && plan.target && r.target && r.target !== plan.target) title = `${r.attacker} turns on ${r.target}`;
   await d.rec(CH.fight, r && r.counter === "1" ? `${title} — and a counterattack` : title, { rules: [...new Set([...(plan.rules || []), ...extra])] });
   // A hero's miss: push it (once).
-  if (r && Number(r.effective) === 0 && plan.push !== false && (await d.has("Push the roll", { exact: true }))) {
-    await d.press("Push the roll", { exact: true });
+  if (r && Number(r.effective) === 0 && plan.push !== false && (await d.has(PUSH_LABEL, { exact: true }))) {
+    await d.press(PUSH_LABEL, { exact: true });
     r = await read();
     await d.rec(CH.fight, "Pushing the attack", { rules: ["push", "opposed"], note: "The attacker may push; the declared defence stands and is re-resolved against the pushed dice." });
   }
@@ -439,7 +442,7 @@ async function chapterFight(d, foe = "Gangsters") {
     }
     const attack = cards.find((c) => c.key === "attack");
     if (!attack) { await d.press(cards[0].label); continue; }
-    const who = attack.label.replace(/ attacks$/, "");
+    const who = attack.label.replace(/^Let the app play |'s turn.*$| attacks.*$/g, "");
     if (who === "Upholder") {
       const plan = heroPlan[Math.min(hp++, heroPlan.length - 1)];
       if (plan.power) {
@@ -461,7 +464,7 @@ async function chapterFight(d, foe = "Gangsters") {
         await attackFlow(d, plan.title, plan);
       }
     } else {
-      await d.press(attack.label);
+      await d.press(`I choose what ${who} does`);
       const rog = /Rognarr/.test(who);
       await attackFlow(d, `${who} attacks Upholder`, rog
         ? { kind: "Slugfest", target: "Upholder", defence: hp % 2 ? "block" : "none", stunt: "Double Damage", rules: ["attack-slugfest", "damage-armor"] }
@@ -531,7 +534,8 @@ async function chapterAfterFight(d) {
   const end = (await fightState(d)).cards.find((c) => c.key === "end-fight");
   await d.press(end ? end.label : "End the fight");
   await d.rec(CH.after, "End action scene", { rules: ["recovery"] });
-  await d.press("Apply", { exact: true });
+  await d.tryPress("End the fight", { exact: true });
+  await d.tryPress("Apply", { exact: true });
   await d.rec(CH.after, "Health recovered: + STRENGTH", { rules: ["recovery"] });
   await settleStory(d);
   await encounterReset(d, CH.after);
@@ -546,7 +550,7 @@ async function brokenAndRally(d) {
   const stressed = Number((await hud()).resolve) === 0;
   await d.press("Rally", { exact: true });
   await d.rec(CH.after, stressed ? "Rally (PRESENCE) — stressed out, so no push" : "Rally (PRESENCE)", { rules: stressed ? ["rally", "stressed-out", "push-legal"] : ["rally"] });
-  if (await d.has("Push the roll", { exact: true })) { await d.press("Push the roll", { exact: true }); await d.rec(CH.after, "Pushing the rally", { rules: ["push"] }); }
+  if (await d.has(PUSH_LABEL, { exact: true })) { await d.press(PUSH_LABEL, { exact: true }); await d.rec(CH.after, "Pushing the rally", { rules: ["push"] }); }
   await d.closeDialogs();
   if (await d.has("Rally on a memory")) {
     await d.press("Rally on a memory");
@@ -561,13 +565,13 @@ async function brokenAndRally(d) {
   if (Number((await hud()).health) === 0 && (await d.has("Rally", { exact: true }))) {
     await d.press("Rally", { exact: true });
     await d.rec(CH.after, "Rally again", { rules: ["rally"] });
-    if (await d.has("Push the roll", { exact: true })) { await d.press("Push the roll", { exact: true }); await d.rec(CH.after, "Pushing the rally", { rules: ["push"] }); }
+    if (await d.has(PUSH_LABEL, { exact: true })) { await d.press(PUSH_LABEL, { exact: true }); await d.rec(CH.after, "Pushing the rally", { rules: ["push"] }); }
     await d.closeDialogs();
   }
 }
 
 async function chapterGoing(d) {
-  await move(d, "Something moved my objective", "A milestone: the objective check", ["objective-timer", "event-check"]);
+  await move(d, "I got closer to my goal, or lost ground", "A milestone: the objective check", ["objective-timer", "event-check"]);
   await move(d, "My allies faced danger", "The police hold the line", ["ally-timer"], ["Suited to their role", "Not a fight"]);
   // Something risky: the attribute guide opens on the stage; the police lend a hand (+1 die).
   await d.closeDialogs();
@@ -617,41 +621,31 @@ async function chapterFinish(d) {
     await d.tryPress("Close the board");
     await d.press("Menu", { exact: true });
     await d.press("Something else");
-    await d.press("Something moved my objective");
+    await d.press("I got closer to my goal, or lost ground");
     await answer(d, []);
     const j = await d.page.evaluate(() => window.__wt.journal().slice(-3).map((e) => e.text).join(" "));
-    const kind = /reached|Reached/.test(j) ? "reached" : /Advanced/.test(j) ? "adv" : /Pushed back/.test(j) ? "back" : "none";
+    const kind = /reached the goal/.test(j) ? "reached" : /closer to the goal/.test(j) ? "adv" : /Setback/.test(j) ? "back" : "none";
     shown[kind] = (shown[kind] || 0) + 1;
     const moved = kind === "reached" || (kind !== "none" && shown[kind] <= 2);
-    if (moved) await d.rec(CH.finish, /reached|Reached/.test(j) ? "The objective is reached" : /Advanced/.test(j) ? "A milestone: the objective advances" : "A setback: pushed back", { rules: ["objective-timer", "event-check"] });
+    if (moved) await d.rec(CH.finish, /reached the goal/.test(j) ? "The objective is reached" : /closer to the goal/.test(j) ? "A milestone: the objective advances" : "A setback: pushed back", { rules: ["objective-timer", "event-check"] });
     else d.trail.splice(0);
     await d.tryPress("OK", { exact: true });
-    if (/reached|Reached/.test(j)) break;
+    if (/reached the goal/.test(j)) break;
   }
   await settleStory(d);
-  await d.press("Menu", { exact: true });
-  if (!(await d.has("Resolve the crisis"))) {
-    // Its timer already went off: take the crisis on again, so there is something to resolve.
-    await d.press("Close the menu");
-    await d.press("Take on the crisis");
-    await answer(d, ["Unsure — roll 2D6", "Just me", "Not now"]);
-    await d.rec(CH.finish, "Taking the crisis back on", { rules: ["crisis-start"] });
-    await settleStory(d);
-    await d.press("Menu", { exact: true });
-  }
-  await d.press("Resolve the crisis");
+  await d.press("The danger is dealt with");
   await d.rec(CH.finish, "Resolving the crisis", { rules: ["resolve-crisis"] });
-  await answer(d, ["Resolve", "Apply", "Yes"]);
+  await answer(d, ["Close the crisis", "Apply", "Yes"]);
   await d.rec(CH.finish, "Crisis resolved: a social scene next", { rules: ["resolve-crisis"] });
   await d.closeDialogs();
-  await d.press("Play a social scene");
+  await d.press("Play a quiet scene");
   await d.press("A brief scene");
   await d.rec(CH.finish, "A social scene", { rules: ["social-scene"] });
-  await d.press("Roll a social hook");
+  await d.press("Give me an idea");
   await d.rec(CH.finish, "A social hook", { rules: ["social-scene"] });
   await d.tryPress("Done", { exact: true });
-  if (await d.has("What does your hero do or notice?")) {
-    await d.press("What does your hero do or notice?");
+  await d.tag("balloon", {}, "the speech balloon").catch(() => {});
+  if (await d.has("Write it", { exact: true })) {
     await d.type("Coffee at 2 a.m. with my editor. She asks if I'm sleeping. I lie, and she knows.");
     await d.press("Write it", { exact: true });
   }
@@ -711,7 +705,7 @@ async function chapterIssue2(d) {
   await d.press("Rushed");
   await d.tryPress("Close the board");
   await d.press("Move somewhere new");
-  await answer(d, ["Yes — start an encounter timer", "Near"]);
+  await answer(d, ["Yes — enemies could be hiding here", "Near"]);
   const firedNow = async () => !!(await d.state()).readings.find((r) => r.name === "timer-roll" && r.fired === "1");
   const encPhase = () => d.page.evaluate(() => { try { return (JSON.parse(localStorage.getItem("invincible:solo")) || {}).encounter?.phase || null; } catch (_) { return null; } });
   let fired = await firedNow();
@@ -766,7 +760,7 @@ async function chapterIssue2(d) {
   await d.press("Menu", { exact: true });
   await d.press("Something else");
   await d.press("A danger went off");
-  await answer(d, ["Unsure — roll 2D6"], "A second threat nobody saw coming");
+  await answer(d, ["Pick for me"], "A second threat nobody saw coming");
   await d.rec(CH.issue2, "A new danger: another crisis timer", { rules: ["crisis-start"] });
   await d.tryPress("OK", { exact: true });
   await settleStory(d);
@@ -781,10 +775,9 @@ async function chapterIssue2(d) {
   await d.rec(CH.issue2, "Stop for tonight: what stays", { rules: ["stop-tonight"] });
   await answer(d, ["Stop here"]);
   await d.rec(CH.issue2, "The board is kept for next time", { rules: ["stop-tonight"] });
-  await d.tryPress("Done", { exact: true });
-  await d.go("#/");
+  if (await d.has("Leave to the title screen")) await d.press("Leave to the title screen"); else await d.go("#/");
   await d.rec(CH.issue2, "Home, next week: the crisis is still waiting", { rules: ["stop-tonight"] });
-  await d.press((await d.has("Continue issue")) ? "Continue issue" : "Start issue");
+  await d.press((await d.has("Carry on: ")) ? "Carry on: " : "Start issue");
   await d.rec(CH.issue2, "Picking up where we left off", { rules: ["stop-tonight"] });
   await d.press("Menu", { exact: true });
   await d.press("Story so far");

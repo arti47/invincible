@@ -26,7 +26,7 @@ export const BASICS_TUTORIAL = [
   {
     id: "what",
     title: "1 · What you actually do",
-    intro: "You play one superhero. A GM describes a situation, you say what your hero does, and dice settle anything risky.",
+    intro: "You play one superhero. The game master (GM) describes a situation (playing alone, the app does this), you say what your hero does, and dice settle anything risky.",
     steps: [
       { text: "Everything is resolved with a handful of six-sided dice. You never add numbers together — you count how many dice landed on 6.",
         example: "One 6 = you succeed. No 6s = you fail. Every 6 beyond the first buys something extra." },
@@ -136,7 +136,7 @@ export const SOLO_TUTORIAL = [
         example: "Favour self-sufficient powers — HEALING, QUICKNESS, DUPLICATION — over ones that mainly help allies." },
       { text: "Solo karma does not come from the ten session questions. It comes from reaching objectives on the objective timer.",
         app: "With Crisis Mode on, End session skips the questions and points you at the Solo screen." },
-      { text: "Turn it on in Settings → Solo play (Crisis Mode). A Solo screen appears.", demo: "enableSolo" },
+      { text: "Pressing Play on the title screen turns it on for you. If you play with a group and want to try it, the switch is in Settings → Solo play (Crisis Mode).", demo: "enableSolo" },
     ],
   },
   {
