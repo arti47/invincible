@@ -200,6 +200,12 @@ export async function askManualFaces() {
 
 /** The push control says its price; the result then says what it cost (§3.1: 1 stress per 1). */
 export const PUSH_LABEL = "Push: try again (each 1 costs 1 Resolve)";
+/** Before a push: which dice roll again, and that the 1s already showing are part of the price. */
+export function pushNote(r, resolve) {
+  const n = r.ones;
+  return el("p", { class: "muted small push-note", text: `Pushing rolls the dice again, except the 6s and 1s. Every 1 then costs 1 Resolve, your hero's staying power (${resolve} left).${
+    n ? ` The ${n === 1 ? "1 you already have counts" : `${n} ones you already have count`} too, so it costs at least ${n}.` : ""}` });
+}
 export function pushCost(r) {
   if (!r.pushes) return null;
   return el("p", { class: r.stressTaken ? "warn" : "good", text: r.stressTaken
@@ -236,7 +242,7 @@ export function showRollResult(character, r, { damage = null, power = null, onPu
   if (!pushCheck.ok && pushCheck.reason) {
     body.append(el("p", { class: "muted small", text: `No more tries: ${pushCheck.reason}` }));
   } else if (pushCheck.ok) {
-    body.append(el("p", { class: "muted small", text: `Pushing rolls the dice again, except the 6s and 1s. Resolve is your hero's staying power: ${character.state.resolve} left.` }));
+    body.append(pushNote(r, character.state.resolve));
   }
   const actions = [{ label: "Done", variant: "primary" }];
   if (pushCheck.ok) {

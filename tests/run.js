@@ -2177,8 +2177,8 @@ const run = async () => {
     const body = src;
     return {
       offersCounter: /Counterattack for/.test(body),
-      namesTheOptOut: /Don't apply it/.test(body),
-      warnsWhenUnapplied: /Not applied: /.test(body),
+      namesTheOptOut: /IGNORE_HIT/.test(body),
+      warnsWhenUnapplied: /Hit ignored: /.test(body),
     };
   });
   ok("the attack dialog offers the counterattack it tells you about",
@@ -5478,11 +5478,18 @@ const run = async () => {
     ok("after the goal nothing else pops up", await p3.evaluate(() => !document.querySelector(".modal-backdrop") && !document.querySelector(".beat.pending")));
     const goal = await text(".vn-goal");
     ok("the goal, its steps and the button that moves it are on the story screen", /Your goal: .*4 steps to go.*I got closer to my goal/.test(goal), goal);
+    ok("the goal is said to be optional beside the button that closes the crisis", /The goal is extra: you can close without it/.test(await text(".story-finish")), await text(".story-finish"));
     ok("the way to finish a crisis is in sight", /The danger is dealt with: close the crisis/.test(await text(".story-finish")));
 
     await dice(6, 1, 3, 4, 4); await press(/^I got closer to my goal$/);
     const cancelled = await text(".beat.pending");
     ok("a 6 cancelled by a 1 says so", /Your 6 was cancelled by a 1/.test(cancelled), cancelled.slice(0, 200));
+    await press(/^OK$/);
+
+    // A setback is not followed by "All quiet", and has ideas of its own.
+    await dice(1, 1, 3, 3, 3, 3, 3, 3, 3, 4); await press(/^I got closer to my goal$/);
+    const setback = await p3.evaluate(() => ({ t: document.querySelector(".beat.pending")?.textContent || "", n: document.querySelectorAll(".beat.pending .chip.idea").length }));
+    ok("a setback stands alone: no 'All quiet' under it, and lines to tap", /Setback: /.test(setback.t) && !/All quiet/.test(setback.t) && setback.n >= 2, JSON.stringify(setback).slice(0, 400));
     await press(/^OK$/);
 
     // The danger strikes: said plainly, with ideas, no step backwards, and every button does something.
@@ -5491,6 +5498,7 @@ const run = async () => {
     await dice(6, 6, 6, 6); await press(/^Search or work at it/);
     const strike = await text(".beat.pending");
     ok("when the clock runs out it says the danger strikes, that it is not the end, and offers ideas", /The danger strikes/.test(strike) && /not the end/.test(strike) && !/IT HAPPENS/.test(strike) && await p3.evaluate(() => document.querySelectorAll(".beat.pending .chip.idea").length >= 2), strike.slice(0, 200));
+    ok("the strike says what the app changed and what is yours to decide", /crisis level, to 1 of 10/.test(strike) && /up to you/.test(strike), strike.slice(0, 300));
     ok("only what was really rolled is listed", /The app rolled for: the danger's clock\./.test(strike) && !/hidden enemies|Encounter check/.test(strike), strike.slice(-160));
     ok("the plain sentence comes before the dice", strike.indexOf("The danger strikes") < strike.indexOf("dice,") && /dice, \d+ six/.test(strike));
     await press(/^OK$/);
@@ -5538,9 +5546,10 @@ const run = async () => {
     await p3.waitForTimeout(200);
     const roll = async (...d) => { await dice(...d); await p3.evaluate(async () => { const S = await import("/src/sheet.js"); S.openAttributeGuide(); }); await p3.waitForTimeout(150); await p3.evaluate(() => { const r = [...document.querySelectorAll(".attr-use")][0]; r.open = true; r.querySelector("[data-bot=attr-roll]").click(); }); await p3.waitForTimeout(350); };
     await p3.evaluate(async () => { const St = await import("/src/store.js"); St.updateCharacter((c) => { c.attributes.fighting = 4; c.attributes.agility = 4; c.attributes.strength = 3; c.state.resolve = 6; c.state.conditions = {}; c.state.crits = []; c.drawbacks = []; c.powers = []; c.talents = []; }); });
-    await roll(2, 2, 2, 2);
+    await roll(1, 2, 2, 2);
     const miss = await text(".beat.pending");
-    await dice(1, 1, 3, 3); await press(/^Push: try again \(each 1 costs 1 Resolve\)$/);
+    ok("before a push it says the 1 already showing costs Resolve too", /staying power \(\d+ left\)\. The 1 you already have counts too, so it costs at least 1/.test(miss), miss.slice(0, 400));
+    await dice(1, 3, 3); await press(/^Push: try again \(each 1 costs 1 Resolve\)$/);
     const pushed = await text(".beat.pending");
     ok("pushing says its price before, and what it cost after", /each 1 costs 1 Resolve/.test(miss) && /cost you 2 Resolve/.test(pushed), pushed.slice(0, 220));
     await press(/^Done$/);
@@ -5565,6 +5574,7 @@ const run = async () => {
     await press(/^No defence/);
     const armor = await p3.evaluate(() => { const o = document.querySelector(".beat.pending .outcome"); return { good: o?.classList.contains("good"), t: o?.textContent }; });
     ok("a hit the armor stops reads as good news: you lose nothing", armor.good && /You lose nothing/.test(armor.t), JSON.stringify(armor));
+    ok("when nothing is lost there is one button, not one to ignore the hit", await p3.evaluate(() => [...document.querySelectorAll(".beat.pending [data-bot=dialog-action]")].map((b) => b.textContent).join() === "Carry on"));
     await press(/^Carry on$/); await clearToasts();
     ok("and the story says so instead of 'Ouch'", !/Ouch/.test(await text(".vn-caption")) && /loses nothing/.test(await text(".vn-caption")), await text(".vn-caption"));
     const redHit = await p3.evaluate(async () => {
@@ -5574,13 +5584,14 @@ const run = async () => {
     await dice(6, 2, 2); await press(/^Let the app play Brute's turn/); await press(/^No defence/);
     const hurt = await p3.evaluate(() => { const o = document.querySelector(".beat.pending .outcome"); return { bad: o?.classList.contains("bad"), t: o?.textContent }; });
     ok("being hit is red, and says how much Health it takes", redHit && hurt.bad && !/null/.test(hurt.t) && /loses 2 Health/.test(hurt.t), JSON.stringify(hurt));
-    await p3.evaluate(() => { document.querySelectorAll(".beat.pending .btn").forEach((b) => { if (/Don't apply/.test(b.textContent)) b.click(); }); }); await p3.waitForTimeout(200);
+    ok("the hit's buttons say what each does", /Ignore this hit is only for when something in your story stops the blow/.test(await text(".beat.pending")) && await p3.evaluate(() => [...document.querySelectorAll(".beat.pending [data-bot=dialog-action]")].map((b) => b.textContent).join() === "Ignore this hit,Lose 2 Health"));
+    await p3.evaluate(() => { document.querySelectorAll(".beat.pending .btn").forEach((b) => { if (/Ignore this hit/.test(b.textContent)) b.click(); }); }); await p3.waitForTimeout(200);
     // Armor on: the heading and the button must name the same number.
     await p3.evaluate(async () => { const St = await import("/src/store.js"); St.updateCharacter((ch) => { ch.inventory.items = [{ name: "Vest", qty: 1, armor: 1, equipped: true }]; }); const c = St.getCombat(); for (const x of c.combatants) x.acted = false; St.saveCombat(c); document.dispatchEvent(new CustomEvent("solo-changed")); }); await p3.waitForTimeout(250);
     await dice(6, 2, 2); await press(/^Let the app play Brute's turn/); await press(/^No defence/);
     const same = await p3.evaluate(() => { const b = document.querySelector(".beat.pending [data-bot-primary]"); return { head: document.querySelector(".beat.pending .outcome")?.textContent, btn: b?.textContent }; });
-    ok("with armor on, the button names the Health really lost, like the heading", /loses 1 Health/.test(same.head) && same.btn === "Apply 1 damage", JSON.stringify(same));
-    await press(/^Apply/); await clearToasts();
+    ok("with armor on, the button names the Health really lost, like the heading", /loses 1 Health/.test(same.head) && same.btn === "Lose 1 Health", JSON.stringify(same));
+    await press(/^Lose 1 Health$/); await clearToasts();
     ok("the question after being hit is about the hero", /Your hero is hurt/.test(await text(".vn-balloon")), await text(".vn-balloon"));
     // The hero's turn: Double Damage changes the button too, and the question is about the enemy.
     await dice(6, 6, 2, 2); await press(/attacks/, ".story-choice"); await press(/^Slugfest/); await press(/^No defence/);
@@ -5597,7 +5608,7 @@ const run = async () => {
     ok("0 Health reads as knocked out, not dead, with the injury named", /knocked out, not dead\. The story goes on\. Injury: /.test(out) && !/BROKEN/.test(out), out);
     await clearToasts(); await press(/^Your side is down: carry on/); await clearToasts();
     const heal = await text(".vn-caption");
-    ok("after a lost fight the story says how to heal", /comes round/.test(heal) && /To heal the rest: /.test(heal), heal);
+    ok("after a lost fight the story says how to heal", /comes round/.test(heal) && /To heal the rest: close the crisis first/.test(heal), heal);
     ok("the fight's end offers what the danger did as a card, not a message naming a missing button", (await keys())[0] === "meanwhile", JSON.stringify(await keys()));
 
     // Closing the crisis, home, and reading it back.

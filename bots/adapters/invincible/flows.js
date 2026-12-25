@@ -110,7 +110,7 @@ async function resolve(ctx, bot, { pushChance = 0.3, limit = 40, choose = null, 
       await ctx.screen.tap("dialog-action", { where: { label: PUSH_LABEL } });
       await wait(ctx, 200); continue;
     }
-    const usable = acts.filter((a) => !a.disabled && !/^(Cancel|Don't apply it)$/.test(a.label));
+    const usable = acts.filter((a) => !a.disabled && !/^(Cancel|Ignore this hit)$/.test(a.label));
     const primary = usable.find((a) => a.primary === "1") || usable.find((a) => !/^Later$/.test(a.label)) || usable[0] || acts[0];
     await ctx.screen.tap("dialog-action", { index: primary._i });
     await wait(ctx); continue;

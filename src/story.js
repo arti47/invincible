@@ -519,7 +519,7 @@ export function renderStory(mount, { keepScroll = false } = {}) {
   // How a crisis ends is the player's call, so the button that says so stays in sight.
   const finish = crisisOn && (step === 3 || (step === 2 && st.struck))
     ? el("button", { class: "btn ghost story-finish", "data-choice": "resolve", "data-bot": "story-finish", onclick: () => run(() => soloActions.resolve(boardMount)) },
-      icon("check", { size: 18 }), el("span", {}, el("strong", { text: "The danger is dealt with: close the crisis" }), el("small", { text: "You decide when: once your story says it is over." }))) : null;
+      icon("check", { size: 18 }), el("span", {}, el("strong", { text: "The danger is dealt with: close the crisis" }), el("small", { text: `You decide when your story says it is over.${(st.objectives || []).some((x) => x.status !== "reached") ? " The goal is extra: you can close without it." : ""}` }))) : null;
 
   // ---- the menu: everything that is not the next move.
   // A menu item that opens another sheet or the board keeps the screen as it is; one that runs a

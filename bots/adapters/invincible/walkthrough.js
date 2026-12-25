@@ -397,7 +397,8 @@ async function attackFlow(d, title, plan) {
     await d.press(plan.stunt, { exact: true });
     await d.rec(CH.fight, `Stunt: ${plan.stunt}`, { rules: ["stunts"] });
   }
-  if (await d.has("Apply", {})) await d.press("Apply");
+  if (await d.has("Lose ", {})) await d.press("Lose ");
+  else if (await d.has("Apply", {})) await d.press("Apply");
   else if (await d.has("Counterattack for")) { await d.press("Counterattack for"); }
   else await d.tryPress("Done", { exact: true });
   await d.settle(200);
@@ -485,7 +486,7 @@ async function answer(d, prefs = [], fill = "Upholder keeps going.") {
     const hasEmpty = await d.page.evaluate(() => [...window.__wt.scope().querySelectorAll("input:not([type=checkbox]):not([type=radio]), textarea")].some((e) => window.__wt.vis(e) && !e.value));
     if (hasEmpty) await d.type(fill);
     const btns = st.buttons.filter((b) => !/^(Close|Cancel)$/.test(b));
-    const pick = prefs.map((p) => btns.find((b) => (p instanceof RegExp ? p.test(b) : b.startsWith(p)))).find(Boolean) || btns.find((b) => /^(OK|Done|Apply|Got it)$/.test(b)) || btns[0];
+    const pick = prefs.map((p) => btns.find((b) => (p instanceof RegExp ? p.test(b) : b.startsWith(p)))).find(Boolean) || btns.find((b) => /^(OK|Done|Apply|Got it|Carry on)$/.test(b)) || btns[0];
     if (!pick) { await d.closeDialogs(1); continue; }
     await d.press(pick, { exact: pick.length < 70 });
   }

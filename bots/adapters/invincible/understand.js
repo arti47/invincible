@@ -66,7 +66,7 @@ async function broken(u) {
     if (await press(u, "Next round", { optional: true })) continue;
     if (await press(u, "Let the app play", { optional: true })) {
       await faces(u, [...all(6)].slice(0, 5).concat(1)); await press(u, "No defence");
-      await press(u, "Apply", { optional: true }) || await press(u, "Carry on"); continue;
+      await press(u, "Lose ", { optional: true }) || await press(u, "Apply", { optional: true }) || await press(u, "Carry on"); continue;
     }
     if (await press(u, `${await heroName(u)} waits`, { optional: true }) || await press(u, "Wait this turn", { optional: true })) continue;
     break;
@@ -144,7 +144,7 @@ const understand = {
     S("Fight: your turn", heroTurn, "It is the hero's turn: press the attack card (or a power). End the fight stops the fight."),
     S("Fight: how to attack", async (u) => { await heroTurn(u); await press(u, `${await heroName(u)} attacks`); }, "Slugfest is a punch up close; Shooting is from a distance. Pick one."),
     S("Fight: does the enemy block", async (u) => { await heroTurn(u); await press(u, `${await heroName(u)} attacks`); await press(u, "Slugfest"); }, "The player decides for the enemy; Let the app choose is the easy, fair choice."),
-    S("Fight: you hit", (u) => heroHits(u, [6, 6, 3, 2, 4, 5, 3, 2, 4]), "The hit landed. Choose an extra effect if offered, then Apply the damage. Don't apply it throws the hit away."),
+    S("Fight: you hit", (u) => heroHits(u, [6, 6, 3, 2, 4, 5, 3, 2, 4]), "The hit landed. Choose an extra effect if offered, then Apply the damage. Ignore this hit is only for when the story stops the blow: then the enemy loses nothing."),
     S("Fight: you miss", (u) => heroHits(u, all(3)), "The attack missed. Push to try again at a risk, or Done."),
     S("Fight: the enemy's turn", foeTurn, "It is the enemy's turn: press Let the app play their turn. You then choose how your hero defends."),
     S("Fight: do you block", async (u) => { await foeTurn(u); await faces(u, [2]); await press(u, "Let the app play"); }, "Blocking usually helps; it uses a quick action. No defence saves the action."),
@@ -175,7 +175,7 @@ const understand = {
     S("How do I play", async (u) => { await playing(u); await menu(u, "How do I play"); }, "The whole game in a few lines. Read it, then go back to the story."),
     S("Roll: pushed and it worked", async (u) => { await roll(u, [3, 2, 4, 5, 1, 3, 2, 4, 5, 3, 2, 4]); await faces(u, [6, 1, 3, 4, 5, 2, 3, 4, 5, 2, 3]); await press(u, "Push: try again"); }, "It worked after all, and it cost some Resolve (one for each 1). Press Done."),
     S("Fight: a hit gets through", async (u) => { await foeTurn(u); await u.eval(() => { const k = "invincible:combat", c = JSON.parse(localStorage.getItem(k)); c.combatants.find((x) => x.side !== "hero").slugfest = 9; localStorage.setItem(k, JSON.stringify(c)); }); await go(u, "home"); await go(u, "story"); await press(u, "Let the app play"); await faces(u, [6, 3, 2, 4, 5, 3, 2, 4]); await press(u, "No defence"); }, "The hero is hit and loses Health. Press the button to go on; the fight continues."),
-    S("Fight: after being hit", async (u) => { await foeHits(u, [6, 3, 2, 4, 5, 3, 2, 4]); await press(u, "Apply", { optional: true }) || await press(u, "Carry on"); }, "The enemy's turn is over. It is now the hero's turn, or the next round."),
+    S("Fight: after being hit", async (u) => { await foeHits(u, [6, 3, 2, 4, 5, 3, 2, 4]); await press(u, "Lose ", { optional: true }) || await press(u, "Apply", { optional: true }) || await press(u, "Carry on"); }, "The enemy's turn is over. It is now the hero's turn, or the next round."),
     S("Fight: won", async (u) => { await heroTurn(u); await u.eval(() => { const k = "invincible:combat", c = JSON.parse(localStorage.getItem(k)); const f = c.combatants.find((x) => x.side !== "hero"); f.health = 1; f.armor = 0; localStorage.setItem(k, JSON.stringify(c)); }); await go(u, "home"); await go(u, "story"); await press(u, `${await heroName(u)} attacks`); await press(u, "Slugfest"); await press(u, "Weapon", { optional: true }); await faces(u, [6, 3, 2, 4, 5, 3, 2, 4]); await press(u, "No defence"); await press(u, "No, just", { optional: true }); await press(u, "Apply"); }, "The enemy is out of the fight: the hero won. Press The fight is won: carry on."),
     S("After the fight", async (u) => { await broken(u); await press(u, "Your side is down"); await faces(u, [3, 3, 3, 3, 3, 3, 4, 3, 4]); await press(u, "See what the danger did"); }, "Time passed during the fight; this says whether the danger came closer. Press OK."),
     /* ---- every other screen */
