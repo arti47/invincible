@@ -201,7 +201,7 @@ Found on the way and fixed: a link to a rule opened the rules page at the top, n
 a stuck hero could still punch or shoot by using a power, which the rules text does not allow.
 
 Two new beginners read the 42 changed screens; four more read the ones reworded after that. In the
-last reading of each screen nobody needed help, and the lowest sureness was 74%.
+last reading of each screen nobody needed help, and the lowest sureness was 72% (the lessons page).
 
 Three questions were settled from words the app already had: an injury stays until you press
 *Healed*; armor counts against fire; a power used in a fight costs the action printed on it.
