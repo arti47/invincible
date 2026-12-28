@@ -6,7 +6,9 @@ import { initRouter, route } from "./router.js";
 import { renderResourceHeader } from "./sheet.js";
 import { showToast } from "./ui.js";
 import * as Store from "./store.js";
+import { exportJson } from "./screens.js";
 import { installFeedback } from "./feedback.js";
+import { resumeRoll } from "./power-automation.js";
 
 function boot() {
   applyTheme();
@@ -36,6 +38,14 @@ function boot() {
   }
 
   document.addEventListener("settings-changed", () => applyTheme());
+  // Never let a save fail in silence: say it once, stay on screen, and offer the way to keep the game.
+  let fullToast = null;
+  document.addEventListener("storage-full", () => {
+    if (fullToast?.isConnected) return;
+    fullToast = showToast("Your phone has no room left for this app, so the last thing you did was NOT saved. Make a backup now, then delete old sessions in the Journal.",
+      { variant: "danger", timeout: 0, action: { label: "Make a backup", onClick: exportJson } });
+  });
+  resumeRoll();   // a roll whose result was never answered comes back
   installFeedback();
   lockZoom();
   registerServiceWorker();

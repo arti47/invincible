@@ -1,7 +1,7 @@
 // combat.js — initiative, combatant cards, the generic progress/challenge tracker,
 // and the scene / session / adventure lifecycle engine with confirmation + one-step undo.
 
-import { el, clear, uid, clamp, d6, dieEl, tableLookup, pickOne } from "./core.js";
+import { el, clear, uid, clamp, d6, dieEl, tableLookup, pickOne, ceilHalf } from "./core.js";
 import { modal, showToast, confirmModal, promptModal, chooseModal, announce, helpPanel, sfx } from "./ui.js";
 import * as R from "./rules.js";
 import { D } from "./rules.js";
@@ -14,7 +14,8 @@ import { NPC_PROFILES, CREATURES } from "../data-npcs.js";
 import { icon } from "./icons.js";
 import { ADVERSARIES } from "../data-monsters.js";
 import { BINARY_ENGINE } from "../data-solo.js";
-import { spendStress, askManualFaces, PUSH_LABEL, pushCost, pushNote } from "./power-automation.js";
+import { undoButton } from "./undo.js";
+import { spendStress, chargePush, showRollResult, whenRolled, askManualFaces, PUSH_LABEL, pushCost, pushNote } from "./power-automation.js";
 
 /* ---------------------------------------------------------------- state */
 
@@ -136,7 +137,7 @@ export function combatantFromProfile(p, { count = 1 } = {}) {
     armor: guessArmor(p), slugfest: p.slugfest || 1, conditions: {},
     altitude: "ground", zone: 1, minionCount: isMinion ? count : 0, huge: !!p.huge,
     card: null, acted: false, actions: { full: true, quick: true },
-    profile: p.name, talents: p.talents || [], powers: p.powers || [], drawbacks: p.drawbacks || [],
+    profile: p.name, talents: p.talents || [], powers: p.powers || [], gear: p.gear || [], drawbacks: p.drawbacks || [],
     // The book prints a second block for profiles with an alternate form, and a separate
     // emanation damage where EMANATION replaces the Slugfest bonus (§3.5). Both were dropped
     // here, so a Werewolf could never be in human form and Furnace could never emanate.
@@ -170,10 +171,13 @@ export function toggleCombatantForm(cbt) {
   return cbt;
 }
 
+/** The best Armor a printed block wears, from its powers or its gear (a vest counts as much as a shell). */
 export function guessArmor(p) {
-  const text = (p.powers || []).join(" ");
-  const m = /Armor\s+(\d)/.exec(text);
-  return m ? Number(m[1]) : 0;
+  let best = 0;
+  for (const text of [...(p.powers || []), ...(p.gear || [])].map(String)) {
+    for (const m of text.matchAll(/Armor\s+(\d)(?!\s*vs)/g)) best = Math.max(best, Number(m[1]));
+  }
+  return best;
 }
 
 /* ---------------------------------------------------------------- where you are in the session */
@@ -302,10 +306,92 @@ export function howToPlay() {
  * off the initiative list, let the defender declare a block or dodge (rolled from their own
  * attributes, not typed in), roll, then APPLY the damage. Nothing is copied by hand.
  */
+/* ---------------------------------------------------------------- what an attack is made with */
+
+const profileOf = (cb) => [...NPC_PROFILES, ...ADVERSARIES].find((p) => p.name === cb.profile) || null;
+const heroOf = (cb) => (cb.refId ? Store.getCharacter(cb.refId) : null);
+
+/** A weapon with everything the book prints for it: older saves kept only its damage and bonus. */
+function weaponData(item) {
+  const lib = D.WEAPONS.find((w) => w.name.toLowerCase() === String(item.name).toLowerCase());
+  return { ...item, range: item.range ?? lib?.range ?? null, features: item.features?.length ? item.features : lib?.features || [],
+    bonus: item.bonus ?? lib?.bonus ?? 0, damage: item.damage || lib?.damage || 0, own: !lib };
+}
+
+/** What a printed foe can shoot with, read off its own gear and powers. Someone you named yourself can always shoot. */
+export function foeShots(cb) {
+  const gear = cb.disarmed ? [] : cb.gear || profileOf(cb)?.gear || [];
+  const out = [];
+  for (const [list, isPower] of [[gear, false], [cb.powers || [], true]]) {
+    for (const text of list.map(String)) {
+      const m = /^(.*?)\s*(?:\(|—)(.*?Range\s+(\d+)\/(\d+).*)$/.exec(text);
+      if (!m) continue;
+      const name = m[1].replace(/^(Major|Massive|Monstrous)\s+/, "");
+      const boosts = ["Deadly Blast", "Potent Affliction", "Potent Stun"].filter((b) => text.includes(b));
+      const rules = isPower ? Roller.powerAttackRules({ name, boosts }) : {};
+      out.push({ name: m[1], range: [Number(m[3]), Number(m[4])], bonus: Number(/Bonus \+(\d)/.exec(m[2])?.[1] || 0),
+        damage: Number(/Damage (\d+)/.exec(m[2])?.[1] || /inflicting (\d+) stress/.exec(m[2])?.[1] || cb.slugfest || 1),
+        rules: { ...rules, sharp: /\bsharp\b/.test(m[2]) || boosts.includes("Deadly Blast"),
+          ...(/\bSTUN\b/.test(m[2]) && !isPower ? { condition: "stunned", resist: { penalty: 0 } } : {}) } });
+    }
+  }
+  if (!out.length && !cb.profile && !cb.disarmed) out.push({ name: "", damage: cb.slugfest || 1, bonus: 0, rules: {} });
+  return out;
+}
+
+/** Everything this combatant can shoot with. A hero needs a ranged weapon or a power that shoots. */
+function shotsOf(cb) {
+  const hero = heroOf(cb);
+  if (!hero) return foeShots(cb).map((w) => ({ label: w.name || "Shooting", weapon: w }));
+  return [
+    ...R.weaponItems(hero.inventory?.items).map(weaponData).filter((w) => (Roller.shoots(w) || w.own) && (w.damage || Roller.isStunWeapon(w)))
+      .map((w) => ({ label: w.name, weapon: w })),
+    ...(hero.powers || []).filter((p) => Roller.powerAttackKind(p) === "shooting").map((p) => ({ label: R.powerDisplayName(p), power: p })),
+  ];
+}
+const swingsOf = (hero) => R.weaponItems(hero.inventory?.items).map(weaponData).filter((w) => !Roller.shoots(w));
+
+/**
+ * The dice a combatant rolls on the board. Injuries and conditions count here exactly as they do on
+ * the Hero tab: a hurt or afflicted fighter defends and attacks with fewer dice, whoever they are.
+ */
+export function boardDice(cb, attr, { kind = null, dodge = false } = {}) {
+  const hero = heroOf(cb);
+  let dice;
+  if (hero) dice = Derived.attributePool(hero, attr);
+  else {
+    dice = cb.attrs?.[attr] || 1;
+    if (cb.conditions?.afflicted) dice += cb.conditions.afflictedPotent ? -4 : -3;
+    // The worst injury counts, never the sum (§3.9).
+    dice += Math.min(0, ...(cb.injuries || []).map((roll) => {
+      const pen = D.CRITICAL_INJURIES.find((e) => e.roll === roll)?.penalty;
+      return pen && pen.attrs.includes(attr) ? pen.dice : 0;
+    }));
+  }
+  if (kind) dice += Derived.attackConditionMods(cb.conditions, kind).reduce((n, m) => n + m.value, 0);
+  if (dodge && (hero ? R.hasTalent(hero, "Evasive") : (cb.talents || []).some((t) => /^Evasive/.test(t.name || t)))) dice += 2;
+  return Math.max(1, dice);
+}
+
+/** Put a condition on a combatant, or take it off. A hero's conditions live on their own sheet. */
+export function setCondition(cb, key, on = true, extra = {}) {
+  cb.conditions = { ...cb.conditions, [key]: on, ...extra };
+  if (cb.refId) Store.updateCharacter((ch) => { ch.state.conditions = { ...ch.state.conditions, [key]: on, ...extra }; }, { id: cb.refId });
+  return cb;
+}
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * An attack, asked in the order that lets every question be backed out of: how, whom, with what,
+ * the defence — and only then are actions spent and dice rolled.
+ */
 async function openAttack(attacker, combat, mount, { power = null, auto = false } = {}) {
   // An attack power (SNARE, BLAST, STUN …) is an attack like any other: a target on the board, a
   // declared defence, a roll — and on a hit its damage and its printed condition land (§3.14).
   const pdef = power ? R.findPower(power.name) : null;
+  const heroChar = heroOf(attacker);
+  if (auto && !(await foeStartsTurn(attacker, combat, mount))) return;
   const targets = combat.combatants.filter((c) => c.id !== attacker.id && c.health > 0);
   if (!targets.length) {
     // A fresh scene holds only the hero: "nobody left" would be false, and leaves no way on.
@@ -315,15 +401,22 @@ async function openAttack(attacker, combat, mount, { power = null, auto = false 
     return;
   }
 
-  // "Let the app play their turn": the enemy uses whichever attack it is better at, on anyone on the
-  // other side. Your own hero's defence is still asked — that choice is yours.
-  const better = (attacker.attrs?.agility || 0) > (attacker.attrs?.fighting || 0) ? "shooting" : "slugfest";
-  const kind = pdef ? pdef.attack : auto ? better : await chooseModal(`${attacker.name} attacks — how?`, [
-    { label: "Slugfest", hint: "Punch or kick, up close. Rolls FIGHTING; they can try to block", value: "slugfest", icon: "attack" },
-    { label: "Shooting", hint: "From a distance. Rolls AGILITY; they can try to dodge", value: "shooting", icon: "target" },
-    { label: "Charge", hint: "Run straight into them. Rolls STRENGTH; no block, but they can dodge", value: "charge", icon: "movement" },
-    { label: "Grapple", hint: "Grab and hold them. Rolls FIGHTING; they can try to block", value: "grapple", icon: "immobilised" },
-  ]);
+  // A power is no way round being held: its punch or shot needs the body, unless it works by the mind alone.
+  const stuck = pdef && stuckFor(attacker, power);
+  if (stuck) { showToast(`${attacker.name} is stuck, and ${pdef.name} is an attack that needs room to move. Break free first.`, { variant: "warn" }); return; }
+
+  // "Let the app play their turn": the enemy uses whichever attack it is better at — shooting only
+  // with something to shoot — on anyone on the other side. Your own hero's defence is still asked.
+  const shots = shotsOf(attacker);
+  const better = shots.length && (attacker.attrs?.agility || 0) > (attacker.attrs?.fighting || 0) ? "shooting" : "slugfest";
+  const n = (attr, kind) => plural(boardDice(attacker, attr, { kind }), "die", "dice");
+  const with_ = shots.map((x) => x.label).filter((x) => x !== "Shooting").join(" or ");
+  const kind = pdef ? Roller.powerAttackKind(power) : auto ? better : await chooseModal(`${attacker.name} attacks — how?`, [
+    { label: "Slugfest", hint: `Punch or kick, up close: ${n("fighting", "slugfest")} (FIGHTING). They can try to block`, value: "slugfest", icon: "attack" },
+    ...(shots.length ? [{ label: "Shooting", hint: `From a distance${with_ ? `, with ${with_}` : ""}: ${n("agility", "shooting")} (AGILITY). They can try to dodge`, value: "shooting", icon: "target" }] : []),
+    { label: "Charge", hint: `Run straight into them: ${n("strength")} (STRENGTH). They cannot block, but they can dodge`, value: "charge", icon: "movement" },
+    { label: "Grapple", hint: `Grab and hold them: ${n("fighting")} (FIGHTING). They can try to block`, value: "grapple", icon: "immobilised" },
+  ], shots.length ? {} : { note: `${attacker.name} has nothing to shoot with, so shooting is not in the list.` });
   if (!kind) return;
 
   const others = targets.filter((t) => (t.side === "adversary") !== (attacker.side === "adversary"));
@@ -338,67 +431,90 @@ async function openAttack(attacker, combat, mount, { power = null, auto = false 
   if (kind === "grapple" && target.huge) { showToast("Huge creatures cannot be grappled.", { variant: "warn" }); return; }
   if (pdef && target.huge && /useless against huge/i.test(pdef.summary || "")) { showToast(`${pdef.name} is useless against huge creatures.`, { variant: "warn" }); return; }
 
-  // The defence is declared before any dice are rolled (§3.2).
-  const defKind = conf.blockable ? "block" : conf.dodgeable ? "dodge" : null;
-  const defAttr = defKind === "block" ? "fighting" : "agility";
-  let defence = null;
-  if (defKind && !target.huge) {
-    const dice = target.attrs?.[defAttr] || 0;
-    // With no GM, nobody decides what the enemy does — so in Crisis Mode the oracle can (Ch.9's
-    // Binary Response Engine: 4+ on a D6 is yes).
-    let declared = false;
-    if (dice > 0) {
-      const opts = [
-        { label: target.side === "hero" ? `Yes, ${defKind} it` : `They ${defKind}`, hint: `Rolls ${dice} dice; each 6 cancels one of the attacker's`, value: "yes" },
-        { label: "No defence", hint: target.side === "hero" ? "Keep your quick action for something else" : "They do nothing", value: "no" },
-      ];
-      if (Settings.soloMode() && target.side !== "hero") opts.unshift({ label: "Let the app choose what they do", hint: "Not sure? Pick this. One die: 4 or more and they defend", value: "oracle", icon: "oracle" });
-      // Declared before the roll (§3.2); it costs the defender their quick action.
-      const pick = await chooseModal(`Does ${target.name} ${defKind}?`, opts, { note: "Decided before the dice are rolled. Defending uses up a quick action." });
-      if (!pick) return;
-      if (pick === "oracle") {
-        const v = d6();
-        const entry = tableLookup(BINARY_ENGINE.entries, v);
-        declared = v >= 4;
-        showToast(`${target.name} ${declared ? `tries to ${defKind}` : `does not ${defKind}`}. (The app rolled ${v}: ${entry?.text || (declared ? "Yes" : "No")}.)`, { timeout: 5000 });
-      } else declared = pick === "yes";
+  // What it is made with. Backing out here backs out of the whole attack.
+  let weapon = null;
+  if (!pdef && kind === "shooting") {
+    let shot = shots[0];
+    if (shots.length > 1) {
+      const i = auto ? shots.indexOf(pickOne(shots)) : await chooseModal("Shoot with what?", shots.map((x, k) => ({ label: x.label, value: k,
+        hint: x.weapon ? weaponHint(x.weapon) : "A power" })));
+      if (i === null || i === undefined) return;
+      shot = shots[i];
     }
-    if (declared) { defence = { kind: defKind, dice }; spendDefence(target); }
+    if (shot.power) return openAttack(attacker, combat, mount, { power: shot.power });
+    weapon = shot.weapon;
+  } else if (!pdef && heroChar && (kind === "slugfest" || kind === "charge")) {
+    const list = swingsOf(heroChar);
+    if (list.length) {
+      const pick = await chooseModal("Weapon?", [{ label: "Unarmed / powers", value: "__none" },
+        ...list.map((w) => ({ label: w.name, hint: weaponHint(w), value: w.name }))]);
+      if (!pick) return;
+      weapon = list.find((w) => w.name === pick) || null;
+    }
   }
 
-  const heroChar = attacker.refId ? Store.getCharacter(attacker.refId) : null;
-  const weapon = heroChar && !pdef ? await pickWeapon(heroChar) : null;
-
-  // Two printed modifiers the engine has always supported and nothing ever asked for: shooting
-  // inside a weapon's minimum range is −3 dice, and an unaware or restrained target cannot block
-  // and gives +2. A target losing its turn or unable to move is exactly that case, so it is
-  // offered rather than asked blind.
+  // Two printed modifiers: shooting inside a weapon's minimum range is −3 dice, and an unaware or
+  // restrained target cannot block and gives +2. Each is asked only when it could be true.
   const flags = conditionFlags(target.conditions);
   const helpless = !!(flags.losesTurn || flags.noPhysicalActions);
-  let situ = { unaware: false, underMinimumRange: false };
-  if (!auto && (kind === "shooting" || helpless)) {
+  const situ = { unaware: false, underMinimumRange: false };
+  const minRange = kind === "shooting" && Array.isArray(weapon?.range) && weapon.range[0] > 0;
+  if (auto) situ.unaware = helpless;
+  else if (minRange || helpless) {
     const opts = [];
     if (helpless) opts.push({ label: `${target.name} is ${(flags.losesTurn || flags.noPhysicalActions).toLowerCase()} — unaware or restrained`, hint: "+2 dice, and they cannot block", value: "unaware" });
-    if (kind === "shooting") opts.push({ label: "Closer than the weapon's minimum range", hint: "−3 dice", value: "min" });
-    opts.push({ label: "Neither — a straight shot", value: "none" });
+    if (minRange) opts.push({ label: `Too close for the ${weapon.name.toLowerCase()}`, hint: "−3 dice", value: "min" });
+    opts.push({ label: "Neither — a straight attack", value: "none" });
     const pick = await chooseModal("Anything modifying this attack?", opts);
+    if (!pick) return;
     if (pick === "unaware") situ.unaware = true;
     if (pick === "min") situ.underMinimumRange = true;
   }
 
-  const roll = heroChar
-    ? Roller.makeAttack(heroChar, kind, { weapon, huge: target.huge, targetName: target.name, ...situ,
-      ...(pdef ? { power: pdef.name, powerLevel: power.level || 0, meta: { power: pdef.name } } : {}) })
-    : npcAttack(attacker, kind, target, situ);
-  if (pdef) {
-    roll.label = `${R.powerDisplayName(power)} → ${target.name}`;
-    roll.meta.condition = pdef.condition || null;
-    if (/no (shooting )?stunts/i.test(pdef.summary || "")) roll.meta.noStunts = true;
+  // The defence is declared before any dice are rolled (§3.2). Someone who has lost their turn or
+  // cannot move has no quick action to defend with.
+  const defKind = conf.blockable ? "block" : conf.dodgeable ? "dodge" : null;
+  let defence = null;
+  if (defKind && !target.huge && !helpless && target.attrs?.[defKind === "block" ? "fighting" : "agility"]) {
+    const dice = boardDice(target, defKind === "block" ? "fighting" : "agility", { dodge: defKind === "dodge" });
+    // With no GM, nobody decides what the enemy does — so in Crisis Mode the oracle can (Ch.9's
+    // Binary Response Engine: 4+ on a D6 is yes).
+    const opts = [
+      { label: target.side === "hero" ? `Yes, ${defKind} it` : `They ${defKind}`, hint: `Rolls ${plural(dice, "die", "dice")}; each 6 cancels one of the attacker's`, value: "yes" },
+      { label: "No defence", hint: target.side === "hero" ? "Keep the second, smaller move of your turn for something else" : "They do nothing", value: "no" },
+    ];
+    if (Settings.soloMode() && target.side !== "hero") opts.unshift({ label: "Let the app choose what they do", hint: "Not sure? Pick this. One die: 4 or more and they defend", value: "oracle", icon: "oracle" });
+    const pick = await chooseModal(`Does ${target.name} ${defKind}?`, opts, { note: "Decided before the dice are rolled. It uses up their quick action: the small, extra move everyone gets each round." });
+    if (!pick) return;
+    let declared = pick === "yes";
+    if (pick === "oracle") {
+      const v = d6();
+      const entry = tableLookup(BINARY_ENGINE.entries, v);
+      declared = v >= 4;
+      showToast(`${target.name} ${declared ? `tries to ${defKind}` : `does not ${defKind}`}. (The app rolled ${v}: ${entry?.text || (declared ? "Yes" : "No")}.)`, { timeout: 5000 });
+    }
+    if (declared) defence = { kind: defKind, dice };
   }
 
+  // ---- everything is decided: actions are spent and the dice hit the table.
+  const rules = pdef ? Roller.powerAttackRules(power) : weapon?.rules || {};
+  const wreckBonus = (kind === "slugfest" || kind === "charge") && attacker.wreckBonus ? attacker.wreckBonus : 0;
+  const deadlyStrike = heroChar ? (heroChar.powers || []).some((p) => /^strike$/i.test(p.name) && (p.boosts || []).some((b) => /deadly strike/i.test(b)))
+    : (attacker.powers || []).some((p) => /Deadly Strike/i.test(p));
+  const meta = { ...rules, power: pdef ? pdef.name : null, condition: rules.condition || null,
+    sharp: !!(rules.sharp || (weapon?.features || []).includes("sharp") || (pdef && (power.boosts || []).some((b) => /deadly blast/i.test(b)))
+      || (!pdef && !weapon && kind === "slugfest" && deadlyStrike)),
+    ...(!rules.condition && weapon && Roller.isStunWeapon(weapon) ? { condition: "stunned", resist: { penalty: 0 } } : {}) };
+  const roll = heroChar
+    ? Roller.makeAttack(heroChar, kind, { weapon, huge: target.huge, targetName: target.name, ...situ, wreckBonus,
+      mental: pdef && rules.mental, meta, ...(pdef ? { power: pdef.name, powerLevel: power.level || 0 } : {}) })
+    : npcAttack(attacker, kind, target, { ...situ, wreckBonus, weapon, meta });
+  if (pdef) roll.label = `${R.powerDisplayName(power)} → ${target.name}`;
+  if (wreckBonus) attacker.wreckBonus = 0;
+
+  if (defence) spendDefence(target);
   // The action is spent as soon as the dice hit the table, hit or miss.
   const upNext = spendAttackTurn(combat, attacker, kind);
-  save(combat);
 
   let resolved = null;
   if (defence) {
@@ -406,96 +522,143 @@ async function openAttack(attacker, combat, mount, { power = null, auto = false 
     resolved = { ...defence, roll: dr,
       ...(defence.kind === "block" ? Roller.resolveBlock(roll, dr) : Roller.resolveDodge(roll, dr)) };
   }
+  // Kept until it is settled, so closing the app between the roll and the button loses nothing.
+  combat.pendingAttack = { id: uid("atk"), attackerId: attacker.id, targetId: target.id, kind, roll, defence: resolved, upNextId: upNext?.id || null };
+  save(combat);
   showAttack(attacker, target, kind, roll, resolved, combat, mount, upNext);
 }
 
-/** Weapons the hero could be swinging; skipped entirely when they have none. */
-async function pickWeapon(hero) {
-  const weapons = R.weaponItems(hero.inventory?.items);
-  if (!weapons.length) return null;
-  const pick = await chooseModal("Weapon?", [{ label: "Unarmed / powers", value: "__none" },
-    ...weapons.map((w) => ({ label: w.name, hint: `Bonus +${w.bonus || 0}, Damage ${w.damage || "—"}`, value: w.name }))]);
-  return weapons.find((w) => w.name === pick) || null;
-}
+const weaponHint = (w) => `${w.bonus ? `+${plural(w.bonus, "die", "dice")}, ` : ""}Damage ${w.damage || "—"}${(w.features || []).includes("sharp") ? ", sharp" : ""}`;
 
-/** An NPC attacking: the same arithmetic, rolled off the profile's attributes. */
-function npcAttack(attacker, kind, target, situ = {}) {
-  const attr = Roller.ATTACK_KINDS[kind].attr;
-  const mod = (situ.unaware ? 2 : 0) + (situ.underMinimumRange ? -3 : 0);
-  const dice = Math.max(1, (attacker.attrs?.[attr] || 1) + mod);
-  const r = Roller.rollRaw(dice, `${attacker.name} — ${Roller.ATTACK_KINDS[kind].label} → ${target.name}`, { pushable: false });
-  r.meta = { kind, damage: attacker.slugfest || 1, damageSource: "Slugfest Damage",
+function npcAttack(attacker, kind, target, { unaware = false, underMinimumRange = false, wreckBonus = 0, weapon = null, meta = {} } = {}) {
+  const mod = (unaware ? 2 : 0) + (underMinimumRange ? -3 : 0) + (weapon?.bonus || 0) + wreckBonus;
+  const dice = Math.max(1, boardDice(attacker, Roller.ATTACK_KINDS[kind].attr, { kind }) + mod);
+  const r = Roller.rollRaw(dice, `${attacker.name} — ${weapon?.name || Roller.ATTACK_KINDS[kind].label} → ${target.name}`, { pushable: false });
+  r.meta = { ...meta, kind, damage: weapon?.damage || attacker.slugfest || 1, damageSource: weapon?.name || "Slugfest Damage",
     stunts: Roller.stuntsFor(kind, { huge: target.huge }) };
   return r;
 }
 
+/** The attack result on screen, so a redraw does not open a second copy of it. */
+let shownAttack = null;
+/** Show again an attack whose dice were rolled but whose result was never settled (the app was closed). */
+function resumeAttack(mount) {
+  const combat = getCombat();
+  const p = combat?.pendingAttack;
+  if (!p || shownAttack === p.id) return false;
+  const by = (id) => combat.combatants.find((c) => c.id === id);
+  const attacker = by(p.attackerId), target = by(p.targetId);
+  if (!attacker || !target) { combat.pendingAttack = null; save(combat); return false; }
+  showAttack(attacker, target, p.kind, p.roll, p.defence, combat, mount, by(p.upNextId) || null);
+  return true;
+}
+
+/** An extra effect in one line anyone can follow; the book's own wording is one tap further. */
+const STUNT_PLAIN = {
+  "Double Damage": () => "The hit does twice the damage.",
+  Knockback: (a) => `They fly ${plural(knockZones(a), "zone")} back (a zone is about a street block).`,
+  Stun: () => "If the hit hurt them, they must shake it off or lose their next turn.",
+  Suppressed: () => "If the hit hurt them, they must shake it off or lose their next turn.",
+  "Bang Heads": (a) => `You throw them into someone else, who takes ${stuntDamageOf(a)} damage too.`,
+  Trap: () => "They are stuck under rubble and cannot attack until they break free.",
+  Disarm: () => "They lose what they are holding.",
+  "Deadly Hit": () => "If the hit hurt them, it also leaves a real injury.",
+  "Trick Shot": () => "The same shot hits someone else as well.",
+  Slam: (a) => `You push them ahead of you. If they hit something solid they take ${stuntDamageOf(a)} more damage.`,
+};
+const stuntDamageOf = (cb) => { const h = heroOf(cb); return h ? Roller.stuntDamage(h) : ceilHalf(cb.attrs?.strength || 1); };
+const knockZones = (cb) => stuntDamageOf(cb);
+
 function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext = null) {
+  shownAttack = combat.pendingAttack?.id || null;
   let burstShown = false;
+  const meta = roll.meta;
   const effective = defence ? defence.remainingSixes : roll.sixes;
   // A block that cancels more 6s than the attack threw turns into a counterattack (audit A5).
-  const counter = !!(defence && defence.kind === "block" && defence.counterattack);
+  const counter = !!(defence && defence.kind === "block" && defence.counterattack && !meta.noCounter);
   // It is a slugfest attack by the defender, so it deals THEIR Slugfest Damage. Surplus 6s beyond
   // the first buy stunts rather than more damage, which is what defence.note already explains.
   const counterDamage = () => target.slugfest || 1;
-  const stunts = roll.meta.noStunts ? [] : Roller.stuntsFor(kind, { huge: target.huge });
+  // Someone else a thrown body or a second bullet could hit: the other side first, never the attacker.
+  const bystanders = combat.combatants.filter((c) => c.id !== target.id && c.id !== attacker.id && c.health > 0 && (c.side === "adversary") === (target.side === "adversary"));
+  const stunts = Roller.stuntsAllowed(kind, meta, { huge: target.huge, minion: target.minionCount > 0, others: bystanders.length })
+    .flatMap((st) => (st.name === "Bang Heads" || st.name === "Trick Shot"
+      ? bystanders.map((b) => ({ ...st, key: `${st.name}:${b.id}`, label: `${st.name}: ${b.name}` })) : [{ ...st, key: st.name, label: st.name }]));
   const available = stunts.length ? Math.max(0, effective - 1) : 0;
-  const cond = roll.meta.condition ? R.findCondition(roll.meta.condition) : null;
+  const cond = meta.condition ? R.findCondition(meta.condition) : null;
   const chosen = new Set();
   const heroTarget = target.side === "hero";
+  const heroChar = heroOf(attacker);
+  const pushCheck = heroChar ? Roller.canPush(heroChar, roll) : { ok: false };
+
+  const armor = () => (meta.mental ? 0 : meta.halvesArmor ? ceilHalf(target.armor || 0) : target.armor || 0);
+  const damageFor = () => (meta.damage || 0) * (chosen.has("Double Damage") ? 2 : 1);
+  /** What gets through the armor. */
+  const through = () => Math.max(0, damageFor() - armor());
+  /** Health really lost, and never more than is left. Some powers hurt no one; some hurt their nerve. */
+  const net = () => (meta.noDamage || meta.asStress ? 0 : Math.min(target.health, through()));
+  const stress = () => (meta.asStress ? Math.min(target.resolve || 0, through()) : 0);
+  /** Does the power's condition land? AFFLICTION and STUN must beat the armor first; the rest only hit. */
+  const lands = () => !!cond && (!meta.beatArmor || through() > 0);
+  const condWord = () => (meta.resist ? "a daze to shake off" : cond.name.toLowerCase());
 
   // Bot reading (play-bots): the attack and any declared defence, invisible.
   const body = el("div", { "data-bot": "attack-roll", "data-bot-kind": kind, "data-bot-attacker": attacker.name, "data-bot-target": target.name,
     "data-bot-dice": roll.dice.join(","), "data-bot-sixes": roll.sixes, "data-bot-defence": defence ? defence.kind : "",
     "data-bot-defdice": defence ? defence.roll.dice.join(",") : "", "data-bot-defsixes": defence ? defence.roll.sixes : "",
     "data-bot-effective": effective, "data-bot-counter": counter ? "1" : "" });
+
+  const outcomeText = () => {
+    const who = target.name, lost = net(), nerve = stress();
+    if (effective) {
+      if (lost && lost >= target.health) return `${heroTarget ? "" : "Hit! "}${who} goes down!`;
+      const bits = [lost ? `${lost} Health` : null, nerve ? `${nerve} Resolve` : null].filter(Boolean).join(" and ");
+      const and = lands() ? (meta.resist ? `They must shake it off or lose their next turn.` : `${who} is ${cond.name.toLowerCase()}.`) : "";
+      if (bits) return `${heroTarget ? `${who} is hit and loses` : `Hit! ${who} loses`} ${bits}.${and ? ` ${and}` : ""}`;
+      if (and) return `${heroTarget ? `${who} is hit.` : "Hit!"} ${and}`;
+      return heroTarget ? "Your armor stops it. You lose nothing." : `Hit, but ${who}'s armor stops it all.`;
+    }
+    if (defence && roll.sixes) return defence.kind === "block" ? (heroTarget ? `Blocked! ${who} is unhurt.` : `Blocked: ${who} stops it.`)
+      : heroTarget ? `Dodged! ${who} is unhurt.` : `Dodged: ${who} gets out of the way.`;
+    return heroTarget ? `Missed! ${who} is unhurt.` : "It misses.";
+  };
+
   const draw = () => {
     clear(body);
-    body.append(el("div", { class: "dice-row" }, ...roll.dice.map((v, i) =>
-      dieEl(v, i))));
+    body.append(el("div", { class: "dice-row" }, ...roll.dice.map((v, i) => dieEl(v, i))));
     if (defence) {
-      body.append(el("p", { class: "muted small", text: `${target.name} ${defence.kind}s: ${defence.roll.sixes} six${defence.roll.sixes === 1 ? "" : "es"} cancelling.` }),
-        el("div", { class: "dice-row" }, ...defence.roll.dice.map((v, i) =>
-          dieEl(v, i))));
+      body.append(el("p", { class: "muted small", text: `${target.name} ${defence.kind}s: ${defence.roll.sixes} six${defence.roll.sixes === 1 ? "" : "es"}, and each one cancels one of the attacker's.` }),
+        el("div", { class: "dice-row" }, ...defence.roll.dice.map((v, i) => dieEl(v, i))));
     }
-    const dmg = damageFor(), lost = net();
     // Green is good for YOUR side: a hit on the hero is never green, a block that holds never red.
-    const good = heroTarget ? !effective || (!lost && !cond) : !!effective;
-    body.append(el("p", { class: `outcome ${good ? "good" : "bad"}`,
-      text: effective
-        ? (lost && lost >= target.health ? `${heroTarget ? "" : "Hit! "}${target.name} goes down!`
-          : lost ? `${heroTarget ? `${target.name} is hit` : "Hit!"}${heroTarget ? " and loses" : ` ${target.name} loses`} ${lost} Health${cond ? `, and is ${cond.name.toLowerCase()}` : ""}.`
-          : cond ? `Hit! ${target.name} is ${cond.name.toLowerCase()}.`
-            : heroTarget ? "Your armor stops it. You lose nothing." : `Hit, but ${target.name}'s armor stops it all.`)
-        : defence && roll.sixes ? (defence.kind === "block" ? (heroTarget ? `Blocked! ${target.name} is unhurt.` : `Blocked: ${target.name} stops it.`)
-          : (heroTarget ? `Dodged! ${target.name} is unhurt.` : `Dodged: ${target.name} gets out of the way.`))
-          : heroTarget ? `Missed! ${target.name} is unhurt.` : "It misses." }));
-    if (effective && dmg && target.armor) body.append(el("p", { class: "muted small fine", text: `${dmg} damage, less Armor ${target.armor}` }));
+    const good = heroTarget ? !effective || (!net() && !stress() && !lands()) : !!effective;
+    body.append(el("p", { class: `outcome ${good ? "good" : "bad"}`, text: outcomeText() }));
+    if (effective && damageFor() && armor()) body.append(el("p", { class: "muted small fine", text: `${damageFor()} damage, less Armor ${armor()}${armor() !== target.armor ? " (half of theirs)" : ""}` }));
     const cost = pushCost(roll);
     if (cost) body.append(cost);
-    if (defence?.note) body.append(el("p", { class: "warn", text: defence.note }));
+    if (defence?.note && (counter || defence.kind === "dodge")) body.append(el("p", { class: "warn", text: defence.note }));
     // One burst, on the first draw only — re-drawing for a stunt toggle should not replay it.
     if (!burstShown) { burstShown = true; sfx(body, effective ? "POW!" : defence?.kind === "dodge" ? "WHOOSH!" : defence ? "BLOCK!" : "WHIFF!", effective ? "" : "zap"); }
 
     if (effective && available) {
-      body.append(el("p", { class: "muted small", text: `${available === 1 ? "An extra 6! Add one extra effect" : `Extra 6s! Add up to ${available} extra effects`} (a stunt), or none.` }));
-      const row = el("div", { class: "chiprow" });
+      body.append(el("p", { class: "muted small", text: `${available === 1 ? "An extra 6! Tap one extra effect to add it" : `Extra 6s! Tap up to ${available} extra effects to add them`} (a stunt), or add none.` }));
+      const list = el("div", { class: "stunt-list" });
       for (const st of stunts) {
-        row.append(el("button", {
-          class: `chip selectable ${chosen.has(st.name) ? "selected" : ""}`, title: st.desc,
+        list.append(el("button", {
+          class: `choice stunt ${chosen.has(st.key) ? "selected" : ""}`, "aria-pressed": chosen.has(st.key) ? "true" : "false", "data-stunt": st.name,
           onclick: () => {
-            if (chosen.has(st.name)) chosen.delete(st.name);
-            else if (chosen.size < available) chosen.add(st.name);
-            else { showToast(`Only ${available} stunt${available === 1 ? "" : "s"} to spend.`, { variant: "warn" }); return; }
+            const picked = (name) => [...chosen].some((k) => k.split(":")[0] === name);
+            const clash = st.name === "Deadly Hit" ? picked("Knockback") || picked("Bang Heads") : (st.name === "Knockback" || st.name === "Bang Heads") && picked("Deadly Hit");
+            if (chosen.has(st.key)) chosen.delete(st.key);
+            else if (clash) { showToast("A Deadly Hit cannot be mixed with Knockback or Bang Heads.", { variant: "warn" }); return; }
+            else if (chosen.size < available) chosen.add(st.key);
+            else { showToast(`Only ${plural(available, "extra effect")} to add. Tap a chosen one to take it off.`, { variant: "warn" }); return; }
             draw();
             relabel();
           },
-        }, st.name));
+        }, el("span", { class: "choice-label", text: st.label }), el("span", { class: "choice-hint", text: STUNT_PLAIN[st.name]?.(attacker) || st.desc })));
       }
-      body.append(row);
-      for (const name of chosen) {
-        const st = stunts.find((x) => x.name === name);
-        if (st) body.append(el("p", { class: "small" }, el("strong", { text: `${st.name}: ` }), st.desc));
-      }
+      body.append(list);
     }
     if (pushCheck.ok) body.append(pushNote(roll, heroChar.state.resolve));
     if (canIgnore) body.append(el("p", { class: "muted small", text: `${IGNORE_HIT} is only for when something in your story stops the blow. Then ${target.name} loses nothing.` }));
@@ -504,76 +667,74 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
       text: upNext ? `After this: ${upNext.name}'s turn.` : "After this: everyone has had a turn, so a new round starts." }));
   };
 
-  const heroChar = attacker.refId ? Store.getCharacter(attacker.refId) : null;
-  const pushCheck = heroChar ? Roller.canPush(heroChar, roll) : { ok: false };
-  const damageFor = () => {
-    let d = roll.meta.damage || 0;
-    if (chosen.has("Double Damage")) d *= 2;
-    return d;
-  };
-  /** Health really lost: damage less Armor, and never more than is left. */
-  const net = () => Math.min(target.health, Math.max(0, damageFor() - (target.armor || 0)));
-
   // With nothing to lose there is nothing to ignore: one button, not two that do the same.
-  const canIgnore = !!effective && (net() > 0 || !!cond || (available > 0 && stunts.length > 0));
+  const canIgnore = !!effective && (net() > 0 || stress() > 0 || lands() || (available > 0 && stunts.length > 0));
 
-  draw();
   // A hit that is never applied is the worst outcome available here: the roll is already in the
   // journal, so the record says the blow landed while the board says the target is untouched.
   // The way out therefore has to NAME what it does — "Done" reads like a confirm.
   let applied = false, pushed = false;
-  const applyLabel = () => [net() ? `${net()} damage` : null, cond ? cond.name : null].filter(Boolean).join(" + ") || "the hit";
-  const applyText = () => (!net() && !cond && !chosen.size ? "Carry on"
-    : heroTarget && net() ? `Lose ${net()} Health${cond ? ` + ${cond.name}` : ""}` : `Apply ${applyLabel()}`);
+  const parts = () => [net() ? (heroTarget ? `Lose ${net()} Health` : `${net()} damage`) : null, stress() ? (heroTarget ? `Lose ${stress()} Resolve` : `${stress()} stress`) : null,
+    lands() ? (meta.resist ? "Stun" : cond.name) : null].filter(Boolean).join(" + ");
+  const applyText = () => (!parts() && !chosen.size ? "Carry on" : heroTarget && (net() || stress()) ? parts() : `Apply ${parts() || "the hit"}`);
+  draw();
   let shown = null;
   // The button says what it will do, so choosing a stunt has to change it.
   const relabel = () => {
     const b = shown?.dialog.querySelector('[data-bot="dialog-action"][data-bot-primary]');
     if (b) { b.textContent = applyText(); b.setAttribute("data-bot-label", applyText()); }
   };
+  /** Settle it on the board as it is NOW: other cards may have changed while the result waited. */
+  const settle = (fn) => {
+    applied = true;
+    const now = getCombat();
+    const live = now?.combatants.some((c) => c.id === target.id) ? now : combat;
+    const by = (id) => live.combatants.find((c) => c.id === id);
+    live.pendingAttack = null;
+    fn(live, by(target.id) || target, by(attacker.id) || attacker, by);
+    save(live);
+    return true;
+  };
   const actions = effective ? (canIgnore ? [{ label: IGNORE_HIT, variant: "ghost" }] : []) : [{ label: "Done", variant: "ghost" }];
   if (effective) {
-    actions.push({ label: applyText(), variant: "primary", onClick: () => {
-      if (damageFor()) applyAttackDamage(target, damageFor(), combat, [...chosen]);
-      else for (const st of chosen) applyStunt(target, st);
-      if (cond) {
-        target.conditions = { ...target.conditions, [cond.key]: true };
-        Journal.record({ kind: "state", text: `${target.name} is ${cond.name.toLowerCase()} (${roll.meta.power || "attack"}).`, detail: { tag: heroTarget ? "heroHurt" : "foeHurt" } });
-        showToast(`${target.name} is ${cond.name.toLowerCase()}.`, { variant: "good" });
-      }
-      save(combat);
-      applied = true;
-      return true;
-    } });
+    actions.push({ label: applyText(), variant: "primary", onClick: () => settle((live, tgt, atk, by) => landAttack(live, tgt, atk, by,
+      { meta, kind, damage: damageFor(), armor: armor(), stress: stress(), lands: lands(), cond, stunts: [...chosen] })) });
   }
   // The attacker may push (§3.1, §3.2) — only a hero's roll, and never the defender's. The declared
   // defence stands and is re-resolved against the pushed dice, exactly as on the Hero tab.
   if (pushCheck.ok) {
+    let busy = false;
     actions.unshift({ label: PUSH_LABEL, variant: "warn", keepOpen: true, onClick: async (close) => {
+      if (busy) return;
+      busy = true;
       const manual = Settings.manualDice() ? await askManualFaces() : null;
-      const res = Roller.pushRoll(heroChar, roll, manual);
-      if (!res.ok) { showToast(res.reason, { variant: "warn" }); return; }
-      if (res.stress) spendStress(Store.getCharacter(attacker.refId), res.stress, "pushing the attack");
-      pushed = true;
-      close();
+      const res = Roller.pushRoll(heroOf(attacker), roll, manual);
+      if (!res.ok) { showToast(res.reason, { variant: "warn" }); busy = false; return; }
       const again = defence
         ? { ...defence, ...(defence.kind === "block" ? Roller.resolveBlock(roll, defence.roll) : Roller.resolveDodge(roll, defence.roll)) }
         : null;
-      showAttack(attacker, target, kind, roll, again, combat, mount, upNext);
+      const live = getCombat() || combat;
+      if (live.pendingAttack) { live.pendingAttack = { ...live.pendingAttack, roll, defence: again }; save(live); }
+      await chargePush(heroOf(attacker), res.stress, "pushing the attack");
+      pushed = true;
+      close();
+      const by = (c) => live.combatants.find((x) => x.id === c?.id) || c;
+      showAttack(by(attacker), by(target), kind, roll, again, live, mount, upNext && by(upNext));
     } });
   }
   if (counter) {
-    actions.push({ label: `Counterattack for ${counterDamage()}`, variant: "warn", onClick: () => {
-      // §3.2: the counterattack hits automatically using the 6s beyond those needed to cancel,
-      // and cannot itself be blocked. The app said it happened and gave no way to deal it.
-      applyAttackDamage(attacker, counterDamage(), combat, []);
-      applied = true;
-      return true;
-    } });
+    // §3.2: the counterattack hits automatically using the 6s beyond those needed to cancel,
+    // and cannot itself be blocked. The app said it happened and gave no way to deal it.
+    actions.push({ label: `Counterattack for ${counterDamage()}`, variant: "warn",
+      onClick: () => settle((live, tgt, atk) => applyAttackDamage(atk, counterDamage(), live)) });
   }
-  shown = modal({ title: `${attacker.name} → ${target.name}${roll.meta.power ? ` (${roll.meta.power})` : ""}`, body, actions, beat: true });
+  shown = modal({ title: `${attacker.name} → ${target.name}${meta.power ? ` (${meta.power})` : ""}`, body, actions, beat: true });
   shown.promise.then(() => {
     if (pushed) return;   // the pushed roll opens its own result
+    shownAttack = null;
+    // Leaving the screen (Back, a tab) is not an answer: the result waits and is shown again.
+    if (shown.left && !applied) return;
+    if (!applied) settle(() => { applied = false; });
     // A miss is a moment too: without a line of its own the story ended on the defender's dice.
     if (!effective && !applied) {
       const how = roll.sixes && defence ? (defence.kind === "block" ? "but it is blocked" : "but it is dodged") : "and misses";
@@ -588,6 +749,195 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
   });
 }
 
+/* ---------------------------------------------------------------- a hit landing: damage, then what comes with it */
+
+/** One line about what a hit did beyond damage: a toast now, and the story's record. */
+function tell(target, text, { fine = null } = {}) {
+  showToast(text, { variant: target.side === "hero" ? "warn" : "good", timeout: 5000 });
+  Journal.record({ kind: "state", text, detail: { tag: target.side === "hero" ? "heroHurt" : "foeHurt", fine } });
+}
+
+function landAttack(combat, target, attacker, by, { meta, kind, damage, armor, stress, lands, cond, stunts }) {
+  const name = target.name;
+  const res = meta.noDamage || meta.asStress ? { taken: 0 } : applyAttackDamage(target, damage, combat, [], { armor });
+  if (stress) {
+    if (target.refId) { spendStress(Store.getCharacter(target.refId), stress, "an attack on their nerve"); target.resolve = Store.getCharacter(target.refId).state.resolve; }
+    else target.resolve = Math.max(0, (target.resolve || 0) - stress);
+    tell(target, `${name} is shaken and loses ${stress} Resolve. ${target.resolve} left.`);
+  }
+  for (const key of stunts) {
+    const [st, id] = key.split(":");
+    if (st === "Bang Heads" || st === "Trick Shot") {
+      const other = by(id);
+      if (other) applyAttackDamage(other, st === "Bang Heads" ? stuntDamageOf(attacker) : meta.damage || 0, combat);
+    } else applyStunt(target, st, { attacker, dealt: res.taken, damage });
+  }
+  if (target.health <= 0) return;
+  if (lands && cond) {
+    if (meta.resist) resistOrStun(target, meta.resist.penalty);
+    else {
+      setCondition(target, cond.key, true, cond.key === "afflicted" ? { afflictedPotent: !!meta.potent } : {});
+      if (cond.key === "immobilised") target.trap = { quick: false, penalty: meta.breakFree || 0 };
+      tell(target, `${name} is ${cond.name.toLowerCase()}. ${cond.key === "immobilised" ? "They cannot attack until they break free." : cond.key === "afflicted" ? `${meta.potent ? 4 : 3} dice less on everything, until they shake it off.` : ""}`.trim());
+    }
+  }
+  if (kind === "grapple") {
+    setCondition(target, "immobilised");
+    target.trap = { quick: true, penalty: 0, by: attacker.id };
+    tell(target, `${attacker.name} holds ${name}, who cannot attack until they break free.`);
+  }
+  if (meta.setsFire && res.taken > 0 && !fireproof(target)) {
+    setCondition(target, "onFire");
+    target.fireIntensity = meta.damage;
+    tell(target, `${name} catches fire. It burns at the start of every round until someone puts it out.`);
+  }
+}
+
+const fireproof = (cb) => (heroOf(cb)?.powers || cb.powers || []).some((p) => /FIRE CONTROL/i.test(p.name || p));
+
+/** A PRESENCE roll, or the next turn is lost (the Stun and Suppressed stunts, STUN, LIGHT and SOUND CONTROL). */
+export function resistOrStun(target, penalty = 0) {
+  const dice = Math.max(1, boardDice(target, "presence") + penalty);
+  const r = Roller.rollRaw(dice, `${target.name} shakes it off (PRESENCE)`, { pushable: false, log: false });
+  const fine = `PRESENCE, ${plural(dice, "die", "dice")}: ${r.dice.join(" ")}`;
+  if (r.sixes) { tell(target, `${target.name} shakes it off and stays in the fight.`, { fine }); return false; }
+  setCondition(target, "stunned");
+  tell(target, `${target.name} is stunned and loses their next turn.`, { fine });
+  return true;
+}
+
+/** Stunts that change the board rather than the damage number. */
+function applyStunt(target, name, { attacker = null, dealt = 0, damage = 0 } = {}) {
+  if (target.health <= 0) return;
+  if (name === "Stun" || name === "Suppressed") {
+    if (dealt > 0) resistOrStun(target);
+    else tell(target, `The hit did not hurt ${target.name}, so it does not stun them.`);
+  } else if (name === "Trap") {
+    setCondition(target, "immobilised");
+    target.trap = { quick: true, penalty: 0 };
+    tell(target, `${target.name} is stuck under the rubble and cannot attack until they break free.`);
+  } else if (name === "Knockback" || name === "Slam") {
+    const far = attacker ? knockZones(attacker) : 1;
+    target.zone = (target.zone || 1) + far;
+    tell(target, `${target.name} is sent flying ${plural(far, "zone")} away.`, { fine: `If they hit something solid, they take ${far} more damage, less their armor: use Damage on their card.` });
+  } else if (name === "Disarm") {
+    if (!target.refId) target.disarmed = true;
+    tell(target, `${target.name} loses what they were holding.`, { fine: target.refId ? "If it was your own gear, take it off on the hero page." : null });
+  } else if (name === "Deadly Hit") {
+    if (dealt > 0) deadlyHit(target, dealt);
+    else tell(target, `The hit did not get through ${target.name}'s armor, so it leaves no injury.`);
+  }
+}
+
+/** An injury although they are still standing: D6 plus the damage dealt, at most +6 (Ch.4). */
+function deadlyHit(target, dealt) {
+  let entry = null;
+  if (target.refId) Store.updateCharacter((ch) => { entry = Roller.rollCriticalInjury(ch, dealt, { deadlyHit: true }).entry; }, { id: target.refId });
+  else {
+    entry = R.critEntry(d6() + Math.min(6, dealt), Settings.familyFriendly());
+    target.injuries = [...(target.injuries || []), entry.roll];
+    // Unconscious, dying or dead: whichever it is, they are out of this fight.
+    if (entry.roll >= 9) target.health = 0;
+  }
+  const what = entry.name.replace(/!/g, "");
+  tell(target, target.health <= 0 ? `A deadly hit: ${target.name} is out of the fight. Injury: ${what}.` : `A deadly hit leaves ${target.name} injured: ${what}.`, { fine: entry.desc });
+}
+
+/* ---------------------------------------------------------------- getting out of it */
+
+/** Held fast: no punching and no shooting, powers included. Only an attack of the mind still works. */
+export const stuckFor = (cb, power) => !!conditionFlags(cb.conditions).noPhysicalActions
+  && !!Roller.powerAttackKind(power) && !Roller.powerAttackRules(power).mental;
+
+const ESCAPES = {
+  immobilised: { attr: "strength", title: "Break free", done: (n) => `${n} breaks free!`, fail: (n) => `${n} is still stuck.` },
+  afflicted: { attr: "presence", title: "Shake it off", done: (n) => `${n} shakes it off and is back to full dice.`, fail: (n) => `${n} cannot shake it off yet.` },
+  onFire: { attr: "agility", title: "Put the fire out", done: (n) => `${n} puts the fire out.`, fail: (n) => `${n} is still burning.` },
+};
+
+/** What this combatant could try to get out of on their own turn: STRENGTH, PRESENCE or AGILITY. */
+export function escapesFor(combat, cb) {
+  if (cb.health <= 0 || cb.acted || currentTurn(combat)?.id !== cb.id) return [];
+  return Object.keys(ESCAPES).filter((k) => cb.conditions?.[k] && !(k === "afflicted" && cb.shookRound === combat.round)
+    && !(k === "immobilised" && cb.triedRound === combat.round) && !(k === "onFire" && cb.conditions.immobilised))
+    .map((key) => ({ key, title: ESCAPES[key].title, dice: escapeDice(cb, key), attr: ESCAPES[key].attr,
+      holder: key === "immobilised" ? combat.combatants.find((c) => c.id === cb.trap?.by && c.health > 0)?.name || null : null,
+      turn: !(key === "afflicted" || (key === "immobilised" && cb.trap?.quick && cb.actions?.quick !== false)) }));
+}
+const escapeDice = (cb, key) => Math.max(1, boardDice(cb, ESCAPES[key].attr) + (key === "immobilised" ? cb.trap?.penalty || 0 : 0));
+
+/** Try to get out. Shaking off costs no action; a hold or rubble a quick one; the rest the whole turn. */
+async function tryEscape(id, key, mount) {
+  const combat = getCombat();
+  const cb = combat?.combatants.find((c) => c.id === id);
+  const how = ESCAPES[key];
+  if (!cb || !how) return false;
+  const quick = key === "immobilised" && cb.trap?.quick && cb.actions?.quick !== false;
+  if (key === "afflicted") cb.shookRound = combat.round;
+  else if (quick) { cb.triedRound = combat.round; cb.actions = { ...cb.actions, quick: false }; }
+  else spendAttackTurn(combat, cb, key);
+  const penalty = key === "immobilised" ? cb.trap?.penalty || 0 : 0;
+  const holder = key === "immobilised" ? combat.combatants.find((c) => c.id === cb.trap?.by && c.health > 0) : null;
+  save(combat);
+  const hero = heroOf(cb);
+  if (hero) {
+    // The player may still push; the hold is settled when they are done, even after a reload.
+    const r = Roller.roll(hero, how.attr, `${how.title} — ${cb.name}`, { situational: penalty ? [{ label: "How tightly they are held", value: penalty }] : [] });
+    showRollResult(hero, r, { after: { name: "escape", id, key, holderId: holder?.id || null } });
+    return null;
+  }
+  const r = Roller.rollRaw(escapeDice(cb, key), `${cb.name} — ${how.title}`, { pushable: false, log: false });
+  const free = settleEscape(id, key, r.sixes, holder?.id, `${how.attr.toUpperCase()}: ${r.dice.join(" ")}`);
+  if (mount?.isConnected) renderCombat(mount);
+  return free;
+}
+whenRolled("escape", (r, { id, key, holderId }) => settleEscape(id, key, r.sixes, holderId));
+
+function settleEscape(id, key, sixes, holderId, fine = null) {
+  const how = ESCAPES[key];
+  const combat = getCombat();
+  const cb = combat?.combatants.find((c) => c.id === id);
+  if (!cb) return false;
+  const holder = holderId ? combat.combatants.find((c) => c.id === holderId) : null;
+  const against = holder ? Roller.rollRaw(boardDice(holder, "strength"), `${holder.name} holds on`, { pushable: false }).sixes : 0;
+  const free = sixes > 0 && sixes > against;
+  if (free) { setCondition(cb, key, false, key === "afflicted" ? { afflictedPotent: false } : {}); if (key === "immobilised") cb.trap = null; }
+  save(combat);
+  const text = free ? how.done(cb.name) : `${how.fail(cb.name)}${holder && sixes ? ` ${holder.name} holds on.` : ""}`;
+  showToast(text, { variant: free === (cb.side === "hero") ? "good" : "warn", timeout: 5000 });
+  Journal.record({ kind: "state", text, detail: { tag: free ? "free" : "held", fine } });
+  return free;
+}
+
+/** Before a foe the app plays can attack, it deals with what holds it. Returns whether it can still attack. */
+async function foeStartsTurn(cb, combat, mount) {
+  for (const key of ["afflicted", "immobilised"]) {
+    if (cb.conditions?.[key]) await tryEscape(cb.id, key, null);
+    Object.assign(combat, getCombat());
+    Object.assign(cb, combat.combatants.find((c) => c.id === cb.id));
+    combat.combatants = combat.combatants.map((c) => (c.id === cb.id ? cb : c));
+  }
+  if (attackBlockedReason(combat, cb)) {
+    if (!cb.acted) { spendAttackTurn(combat, cb, "slugfest"); save(combat); }
+    renderCombat(mount);
+    return false;
+  }
+  return true;
+}
+
+/** A power that is not an attack still takes its printed action: the whole turn, or the quick part of it. */
+function spendPower(id, name, mount) {
+  const combat = getCombat();
+  const cb = combat?.combatants.find((c) => c.id === id);
+  const action = R.findPower(name)?.action;
+  if (!cb || cb.acted || (action !== "full" && action !== "quick")) return;
+  cb.actions = cb.actions || { full: true, quick: true };
+  if (action === "quick" && cb.actions.quick) cb.actions.quick = false;
+  else spendAttackTurn(combat, cb, "power");
+  save(combat);
+  if (mount?.isConnected) renderCombat(mount);
+}
+
 /**
  * Refresh every combatant backed by a real character from that character. Returns true when
  * anything moved, so the caller can persist it. The character is authoritative: the board is a
@@ -595,11 +945,15 @@ function showAttack(attacker, target, kind, roll, defence, combat, mount, upNext
  */
 export function syncHeroCombatants(combat) {
   let changed = false;
-  for (const cb of combat?.combatants || []) {
+  for (const cb of [...(combat?.combatants || [])]) {
     if (!cb.refId) continue;
     const ch = Store.getCharacter(cb.refId);
-    if (!ch) continue;
+    // A card whose hero has been deleted would sit in the order for ever, taking turns nobody can play.
+    if (!ch) { combat.combatants = combat.combatants.filter((x) => x !== cb); changed = true; continue; }
     const s = Derived.summary(ch);
+    // Conditions are the hero's own: put on or taken off on either screen, both show the same.
+    const on = Object.fromEntries(Object.entries(ch.state.conditions || {}).filter(([, v]) => v));
+    if (JSON.stringify(on) !== JSON.stringify(Object.fromEntries(Object.entries(cb.conditions || {}).filter(([, v]) => v)))) { cb.conditions = on; changed = true; }
     const next = { health: ch.state.health, maxHealth: s.maxHealth,
       resolve: ch.state.resolve, maxResolve: s.maxResolve, armor: s.armor.value, slugfest: s.slugfest };
     for (const [k, v] of Object.entries(next)) {
@@ -614,15 +968,15 @@ export const IGNORE_HIT = "Ignore this hit";
 
 /** Damage lands on the board: minions drop one per point, heroes route through the crit engine. */
 let lastBotDamage = null;   // the last blow's numbers, read off the board by the play bots
-export function applyAttackDamage(target, amount, combat, stunts = []) {
-  const after = Math.max(0, amount - (target.armor || 0));
+export function applyAttackDamage(target, amount, combat, stunts = [], { armor = target.armor || 0 } = {}) {
+  const after = Math.max(0, amount - armor);
   const before = target.health;
   const own = target.side === "hero";
   // Every blow that lands is also a line in the record — the story screen reads the fight from it.
   // `detail.bot` carries the numbers for the play bots' referee (shown nowhere).
   const say = (text, tag, opts, small = null) => {
     showToast(text, opts);
-    const bot = { name: "damage", target: target.name, before, amount, armor: target.armor || 0,
+    const bot = { name: "damage", target: target.name, before, amount, armor,
       healthafter: target.health, minion: target.minionCount > 0 ? 1 : 0, hero: target.refId ? 1 : 0 };
     lastBotDamage = { ...bot, seq: (lastBotDamage?.seq || 0) + 1 };
     Journal.record({ kind: "state", text, detail: { bot, tag, fine: small } });
@@ -633,9 +987,10 @@ export function applyAttackDamage(target, amount, combat, stunts = []) {
       target.health ? "foeHurt" : "foeDown", { variant: own ? "" : "good" });
   } else if (target.refId) {
     let res = null;
-    Store.updateCharacter((ch) => { res = Roller.applyDamage(ch, amount, { armor: target.armor }); }, { id: target.refId });
+    Store.updateCharacter((ch) => { res = Roller.applyDamage(ch, amount, { armor }); }, { id: target.refId });
     const updated = Store.getCharacter(target.refId);
     target.health = updated.state.health;
+    target.armor = Derived.armorRating(updated).value;   // a shield that was got through is gone
     if (updated.state.broken) {
       const e = res?.crit?.entry;
       const hurt = e ? ` Injury: ${e.name.replace(/!/g, "")}.` : "";
@@ -653,16 +1008,10 @@ export function applyAttackDamage(target, amount, combat, stunts = []) {
       : after ? `${target.name} loses ${after} Health. ${target.health} left.` : `${target.name}'s armor stops it all.`,
     target.health === 0 ? "foeDown" : "foeHurt", { variant: "good", timeout: 5000 }, target.health === 0 ? "Broken: knocked out or killed, you decide which fits" : null);
   }
-  for (const st of stunts) applyStunt(target, st);
+  const taken = Math.min(after, before);
+  for (const st of stunts) applyStunt(target, st, { dealt: taken, damage: amount });
   save(combat);
-}
-
-/** Stunts that change the board rather than the damage number. */
-function applyStunt(target, name) {
-  if (name === "Stun") target.conditions = { ...target.conditions, stunned: true };
-  if (name === "Trap") target.conditions = { ...target.conditions, immobilised: true };
-  if (name === "Suppressed") target.conditions = { ...target.conditions, suppressed: true };
-  if (name === "Knockback") target.zone = (target.zone || 1) + 1;
+  return { taken, after };
 }
 
 /* ---------------------------------------------------------------- rendering */
@@ -691,6 +1040,9 @@ export function renderCombat(mount) {
   // Sheet (a Rally, a rest, the end-of-scene bundle) left the card stale, and the board went on
   // believing a hero at full health was still broken and could not act. One source of truth.
   if (syncHeroCombatants(combat)) save(combat);
+
+  // A result still waiting for its button comes back on its own (after a reload, or coming back here).
+  if (combat.pendingAttack) setTimeout(() => { if (mount.isConnected) resumeAttack(mount); }, 0);
 
   const up = currentTurn(combat);
   const roundDone = !up;
@@ -750,6 +1102,7 @@ export function attackBlockedReason(combat, cb) {
   if (flags.noPhysicalActions) return `${flags.noPhysicalActions} — no actions needing physical movement, slugfest and shooting included.`;
   const up = currentTurn(combat);
   if (up && up.id !== cb.id) return `It is ${up.name}'s turn (card #${up.card || "—"}). Use Hold off to change the order.`;
+  if (combat.pendingAttack) return "Settle the last attack first.";
   if (!up) return "Everyone has acted — draw the next round.";
   return null;
 }
@@ -807,7 +1160,7 @@ function combatantCard(cb, combat, mount, isUp = false) {
       cb.side === "hero" && cb.refId
         ? el("a", { class: "cbt-name", href: "#/sheet", title: `Open ${cb.name}'s sheet`,
             onclick: () => Store.setActiveCharacter(cb.refId) }, el("strong", { text: cb.name }))
-        : el("strong", { text: cb.name + (isMinion ? ` (${cb.health} minions)` : "") }),
+        : el("strong", { text: cb.name + (isMinion ? ` (${plural(cb.health, "minion")})` : "") }),
       isUp ? el("span", { class: "chip", text: "Acts now" }) : null,
       cb.acted ? el("span", { class: "chip muted", text: "Acted" }) : null,
       cb.huge ? el("span", { class: "chip warn", text: "Huge" }) : null),
@@ -825,9 +1178,10 @@ function combatantCard(cb, combat, mount, isUp = false) {
     // A turn in order: pass your place, move, resolve what hits you, then mark the turn spent.
     el("div", { class: "cbt-actions" },
       el("button", {
-        class: "btn tiny primary", disabled: !!blocked, title: blocked || `${cb.name} attacks`, "data-bot": "combatant-attack", "data-bot-id": cb.id,
+        class: `btn tiny ${isUp ? "primary" : ""}`, disabled: !!blocked, title: blocked || `${cb.name} attacks`, "data-bot": "combatant-attack", "data-bot-id": cb.id,
         onclick: () => openAttack(cb, combat, mount),
       }, "Attack"),
+      ...escapesFor(combat, cb).map((x) => el("button", { class: "btn tiny warn", title: `${x.attr.toUpperCase()}, ${plural(x.dice, "die", "dice")}`, onclick: () => tryEscape(cb.id, x.key, mount) }, x.title)),
       el("button", {
         class: "btn tiny ghost", disabled: cb.acted || cb.health <= 0,
         title: cb.acted ? "Only before you act." : "Swap initiative cards with someone later in the order.",
@@ -855,24 +1209,8 @@ function combatantCard(cb, combat, mount, isUp = false) {
 async function damageCombatant(cb, combat, mount) {
   const v = Number(await promptModal(`Damage to ${cb.name}? Armor ${cb.armor} is applied automatically.`, { title: "Damage", value: "1" }));
   if (!v) return;
-  const after = Math.max(0, v - (cb.armor || 0));
-  if (cb.minionCount > 0) {
-    // Minion group: Health equals the number of minions; each point removes one, no crits (audit A18).
-    cb.health = Math.max(0, cb.health - after);
-    showToast(`${after} minion(s) down. ${cb.health} remain.`);
-  } else if (cb.refId) {
-    const hero = Store.getCharacter(cb.refId);
-    if (hero) {
-      Store.updateCharacter((ch) => { Roller.applyDamage(ch, v, { armor: cb.armor }); }, { id: cb.refId });
-      const updated = Store.getCharacter(cb.refId);
-      cb.health = updated.state.health;
-      showToast(`${cb.name} takes ${after} damage.`);
-    }
-  } else {
-    cb.health = Math.max(0, cb.health - after);
-    if (cb.health === 0) showToast(`${cb.name} is broken — the GM may declare them knocked out or killed.`, { timeout: 5000 });
-  }
-  save(combat);
+  // The same path as a blow in the fight: the same rules, and a line in the story.
+  applyAttackDamage(cb, v, combat);
   renderCombat(mount);
 }
 
@@ -897,17 +1235,20 @@ async function holdOff(cb, combat, mount) {
 
 async function openAddCombatant(mount) {
   const combat = getCombat() || newCombat();
+  const rated = (p) => toughness(p)?.word || null;
   const options = [
     // The hero mirrors the sheet; a second copy would split one Health track in two.
     ...(Store.activeCharacter() && !combat.combatants.some((c) => c.refId === Store.activeCharacter().id)
       ? [{ label: "Your hero", value: "hero" }] : []),
     { label: "Name one myself", hint: "An opponent the book does not list — ordinary stats you can adjust", value: "own" },
-    ...NPC_PROFILES.map((p) => ({ label: p.name + (p.minion ? " (minions)" : ""), hint: p.desc, value: `npc:${p.name}`, bot: { armor: guessArmor(p), minion: p.minion ? 1 : 0 } })),
-    ...ADVERSARIES.map((a) => ({ label: a.name, hint: a.descriptor, value: `adv:${a.name}`, bot: { armor: guessArmor(a) } })),
+    ...(Store.activeCharacter() ? [{ label: "Pick for me", hint: "Not sure? Pick this: someone your hero can take", value: "fair", icon: "die" }] : []),
+    ...NPC_PROFILES.map((p) => ({ label: p.name + (p.minion ? " (minions)" : ""), hint: [rated(p), p.desc].filter(Boolean).join(". "), value: `npc:${p.name}`, bot: { armor: guessArmor(p), minion: p.minion ? 1 : 0 } })),
+    ...ADVERSARIES.map((a) => ({ label: a.name, hint: [rated(a), a.descriptor].filter(Boolean).join(". "), value: `adv:${a.name}`, bot: { armor: guessArmor(a) } })),
     ...CREATURES.map((c) => ({ label: c.name, hint: "Creature", value: `crt:${c.name}` })),
   ];
-  const pick = await chooseModal("Add a combatant", options);
+  let pick = await chooseModal("Add a combatant", options, { note: Store.activeCharacter() ? "Easy or hard is a guess for your hero alone, from everybody's numbers. A minion group is counted as five." : "" });
   if (!pick) return;
+  if (pick === "fair") pick = `npc:${pickFair(NPC_PROFILES).name}`;
   if (pick === "hero") {
     const hero = Store.activeCharacter();
     if (hero) combat.combatants.push(combatantFromCharacter(hero));
@@ -923,7 +1264,11 @@ async function openAddCombatant(mount) {
     else profile = { ...CREATURES.find((p) => p.name === name), slugfest: 2 };
     if (!profile) return;
     let count = 1;
-    if (profile.minion) count = Number(await promptModal("How many minions in the group?", { title: profile.name, value: "5" })) || 1;
+    if (profile.minion) {
+      const n = await promptModal("How many minions in the group?", { title: profile.name, value: "5" });
+      if (n === null) return;
+      count = Math.max(1, Number(n) || 1);
+    }
     combat.combatants.push(combatantFromProfile(profile, { count }));
   }
   combat.active = true;
@@ -958,7 +1303,7 @@ async function openCombatantConditions(cb, combat, mount) {
       if (cond.key === "broken" || cond.key === "stressedOut") continue; // both follow from the tracks
       const on = !!cb.conditions?.[cond.key];
       grid.append(el("button", { class: `chip selectable ${on ? "selected warn" : ""}`, title: cond.desc, onclick: () => {
-        cb.conditions = { ...cb.conditions, [cond.key]: !on };
+        setCondition(cb, cond.key, !on);
         save(combat); draw();
       } }, cond.name));
     }
@@ -973,7 +1318,9 @@ async function openCombatantConditions(cb, combat, mount) {
  *  solo loop, so play goes straight back to the story and says which move to report. */
 async function endFight(mount, { decided = false } = {}) {
   // Stopping early asks first; a fight that is already won or lost has nothing left to ask.
-  if (!(await openLifecycle("action", { decided }))) return false;
+  // In solo play it is the hero in the fight who gets their breath back, whoever is picked now.
+  const fighter = Settings.soloMode() ? getCombat()?.combatants.find((x) => x.refId)?.refId : null;
+  if (!(await openLifecycle("action", { decided, id: fighter }))) return false;
   Store.clearCombat();
   if (Settings.soloMode()) {
     // The story then offers "See what the danger did meanwhile" as its first card.
@@ -992,6 +1339,11 @@ export const combatActions = {
   power: (id, mount, entry) => { const c = getCombat(); const cb = c?.combatants.find((x) => x.id === id); return cb ? openAttack(cb, c, mount, { power: entry }) : null; },
   // Nobody runs the enemies in solo play, so the app can take their whole turn.
   auto: (id, mount) => { const c = getCombat(); const cb = c?.combatants.find((x) => x.id === id); return cb ? openAttack(cb, c, mount, { auto: true }) : null; },
+  /** A non-attack power was used: it costs its printed action. */
+  spendPower: (id, name, mount) => spendPower(id, name, mount),
+  escapes: (id) => { const c = getCombat(); const cb = c?.combatants.find((x) => x.id === id); return cb ? escapesFor(c, cb) : []; },
+  escape: (id, key, mount) => tryEscape(id, key, mount),
+  resume: (mount) => resumeAttack(mount),
   nextRound: (mount) => { const c = getCombat(); return c ? advanceRound(c, mount) : null; },
   end: (mount, opts) => endFight(mount, opts),
   addOpponent: (mount) => openAddCombatant(mount),
@@ -1000,44 +1352,58 @@ export const combatActions = {
 async function advanceRound(combat, mount) {
   const burning = combat.combatants.filter((c) => c.health > 0 && conditionFlags(c.conditions).recurringDamage);
   for (const cb of burning) {
-    const intensity = Number(await promptModal(`${cb.name} is on fire — what is the Intensity?`, {
-      title: "Fire at the start of the round", value: String(cb.fireIntensity || 3),
-      hints: ["Roll Intensity dice; every 6 deals 2 damage. Armor does not stop fire."],
-    }));
-    if (!intensity) continue;
-    cb.fireIntensity = intensity;
-    // The engine already owns this roll; combat must not re-implement the arithmetic.
-    const { roll, damage: dmg } = Roller.fireAttack(intensity);
-    cb.health = Math.max(0, cb.health - dmg);
-    Journal.record({ kind: "state", text: `${cb.name} burns: ${roll.dice.join(" ")} — ${roll.sixes} six${roll.sixes === 1 ? "" : "es"}, ${dmg} damage.` });
-    showToast(`${cb.name} takes ${dmg} fire damage (${roll.sixes} of ${intensity} dice).`, { variant: dmg ? "danger" : "", timeout: 6000 });
-  }
-  // A missed turn is spent once the round turns over.
-  for (const cb of combat.combatants) {
-    for (const [key, on] of Object.entries(cb.conditions || {})) {
-      if (on && R.findCondition(key)?.effect?.losesTurn) cb.conditions[key] = false;
+    if (!cb.fireIntensity) {
+      const asked = await promptModal(`${cb.name} is on fire. How fierce is the fire?`, {
+        title: "Fire at the start of the round", value: "6",
+        hints: ["The app rolls that many dice, and every 6 does 2 damage. Armor helps as usual. Most fires are 6 to 9 (the rules call this Intensity).",
+          "It goes out when it does no damage, or when someone puts it out."],
+      });
+      cb.fireIntensity = Number(asked) || 6;
     }
+    // The engine already owns this roll; combat must not re-implement the arithmetic.
+    const { roll, damage: dmg } = Roller.fireAttack(cb.fireIntensity);
+    const res = dmg && !fireproof(cb) ? applyAttackDamage(cb, dmg, combat) : { taken: 0 };
+    if (!res.taken) {
+      setCondition(cb, "onFire", false);
+      cb.fireIntensity = 0;
+    }
+    Journal.record({ kind: "state", text: res.taken ? `The fire burns ${cb.name}.` : `The fire on ${cb.name} goes out.`,
+      detail: { tag: "burning", fine: `Fire, ${plural(roll.dice.length, "die", "dice")}: ${roll.dice.join(" ")} — ${dmg} damage before armor` } });
+  }
+  for (const cb of combat.combatants) {
+    // A missed turn is spent once the round turns over — but only if it was THIS round's turn. Someone
+    // stunned after acting still owes the next one.
+    if (!cb.acted) for (const [key, on] of Object.entries(cb.conditions || {})) {
+      if (on && R.findCondition(key)?.effect?.losesTurn) setCondition(cb, key, false);
+    }
+    if (cb.trap?.by && !combat.combatants.some((c) => c.id === cb.trap.by && c.health > 0)) { cb.trap = null; setCondition(cb, "immobilised", false); }
   }
   combat.round += 1;
   save(drawInitiative(combat));
   renderCombat(mount);
 }
 
+/** Wrecking is part of a slugfest attack (§3.17): the bonus waits for the wrecker's next one, once. */
 async function openWreck(combat, mount) {
+  const hero = Store.activeCharacter();
+  const cb = currentTurn(combat) || combat.combatants.find((c) => c.refId === hero?.id);
+  if (!cb) { showToast("Everyone has acted. Draw the next round first.", { variant: "warn" }); return; }
+  const own = heroOf(cb);
+  const str = own ? Derived.effectiveAttributes(own).strength : cb.attrs?.strength || 1;
   const pick = await chooseModal("Wreck which terrain?", D.ZONE_TERRAIN.map((t) => ({
-    label: t.name, hint: `Needs STRENGTH ${t.minStrength} · +${t.bonus} dice`, value: t.name })));
+    label: t.name, hint: `Needs STRENGTH ${t.minStrength} · +${t.bonus} dice`, value: t.name })), { note: `${cb.name} smashes the place up as part of their next punch.${own ? " Wrecking costs karma at the end of the session." : ""}` });
   if (!pick) return;
   const terrain = D.ZONE_TERRAIN.find((t) => t.name === pick);
-  const hero = Store.activeCharacter();
-  const str = hero ? Derived.effectiveAttributes(hero).strength : 0;
-  if (hero && str < terrain.minStrength) {
-    showToast(`${pick} needs STRENGTH ${terrain.minStrength}; you have ${str}.`, { variant: "warn" });
+  if (str < terrain.minStrength) {
+    showToast(`${pick} needs STRENGTH ${terrain.minStrength}; ${cb.name} has ${str}.`, { variant: "warn" });
     return;
   }
   combat.wreckedZones.push(pick);
+  cb.wreckBonus = terrain.bonus;
   save(combat);
-  if (hero) Store.updateCharacter((ch) => { ch.state.scene.wreckedZones.push(pick); });
-  showToast(`${pick} wrecked: +${terrain.bonus} dice, the attack reaches an adjacent zone, and you take bad karma at the end of the session.`, { timeout: 6000 });
+  if (own) Store.updateCharacter((ch) => { ch.state.scene.wreckedZones.push(pick); }, { id: own.id });
+  Journal.record({ kind: "state", text: `${cb.name} wrecks the place: ${pick.toLowerCase()}.`, detail: { tag: "wrecked", fine: `+${terrain.bonus} dice on their next slugfest or charge` } });
+  showToast(`${pick} wrecked: +${plural(terrain.bonus, "die", "dice")} on ${cb.name}'s next slugfest or charge, which also reaches the next zone.${own ? " It costs karma at the end of the session." : ""}`, { timeout: 6000 });
   renderCombat(mount);
 }
 
@@ -1165,10 +1531,10 @@ const BUNDLES = {
   adventure: { title: "End adventure", steps: D.LIFECYCLE.endAdventure },
 };
 
-export async function openLifecycle(kind, { decided = false } = {}) {
+export async function openLifecycle(kind, { decided = false, id = null } = {}) {
   const bundle = BUNDLES[kind];
   if (!bundle) return;
-  const c = Store.activeCharacter();
+  const c = (id && Store.getCharacter(id)) || Store.activeCharacter();
   if (!c) { showToast("No active hero.", { variant: "warn" }); return; }
 
   if (kind === "session") return openSessionEnd(c);
@@ -1177,7 +1543,7 @@ export async function openLifecycle(kind, { decided = false } = {}) {
   const plainFight = kind === "action" && Settings.soloMode();
   const ok = decided || await modal(plainFight ? {
     title: "End the fight?",
-    body: el("div", {}, el("p", { class: "lede", text: "The fight stops here, whoever is still standing. Your hero gets their breath back." }), el("p", { class: "muted small", text: "You can undo this straight after." }),
+    body: el("div", {}, el("p", { class: "lede", text: "It stops here: somebody runs, gives up or is stopped. You say which." }),
       el("details", {}, el("summary", { text: "What happens" }), preview)),
     actions: [{ label: "Keep fighting", value: false, variant: "ghost" }, { label: "End the fight", value: true, variant: "primary" }],
   } : {
@@ -1237,7 +1603,9 @@ export async function applyBundle(kind, { id } = {}) {
       ch.state.session.stage = "open";
       summaryLines.push("Session open; karma spending is locked until it ends.");
     } else if (kind === "action") {
-      const heal = Derived.effectiveAttributes(ch).strength;
+      // Someone dead, or dying of an injury, does not get their breath back.
+      const fate = Derived.fate(ch);
+      const heal = fate ? 0 : Derived.effectiveAttributes(ch).strength;
       const before = ch.state.health;
       ch.state.health = Math.min(Derived.maxHealth(ch), ch.state.health + heal);
       ch.state.broken = ch.state.health <= 0;
@@ -1246,10 +1614,14 @@ export async function applyBundle(kind, { id } = {}) {
         const hurt = (ch.state.crits || []).filter((x) => !x.healed).map((x) => D.CRITICAL_INJURIES.find((e) => e.roll === x.roll)).filter(Boolean);
         const worst = hurt.sort((a, b) => b.roll - a.roll)[0];
         const got = ch.state.health - before;
-        plain = `The fight is over. ${before <= 0 && ch.state.health > 0 ? "Your hero comes round and" : "Your hero"} ${got ? `gets back ${got} Health` : "needs no healing"} (${ch.state.health} of ${Derived.maxHealth(ch)}).`
+        const name = ch.identity.heroName || "Your hero";
+        // The book's worst injuries put a hero out for days or weeks: the story picks up after that.
+        const away = before <= 0 && worst?.roll === 9 ? "a few days" : before <= 0 && (worst?.roll === 10 || worst?.roll === 11) ? "a few weeks" : null;
+        if (fate) plain = fate === "dead" ? `The fight is over. ${name} did not make it.` : `The fight is over, but ${name} is dying.`;
+        else plain = `The fight is over. ${away ? `Your hero is laid up for ${away}, and the story picks up after that. They get` : before <= 0 && ch.state.health > 0 ? "Your hero comes round and gets" : "Your hero gets"} ${got ? `back ${got} Health` : "no Health back: they lost none"} (${ch.state.health} of ${Derived.maxHealth(ch)}).`
           + (ch.state.health < Derived.maxHealth(ch) ? (crisisLive?.() ? " To heal the rest: close the crisis first, then play a quiet scene with a few hours' rest, or head home."
             : " To heal the rest: a quiet scene with a few hours' rest, or Head home.") : "")
-          + (worst ? ` Injury: ${worst.name.replace(/!/g, "")}. It heals by itself${worst.healing && worst.healing !== "—" ? ` in ${worst.healing.toLowerCase()}` : ""}.` : "");
+          + (worst ? ` Injury: ${worst.name.replace(/!/g, "")}. ${worst.healing && worst.healing !== "—" ? `It lasts ${worst.healing.toLowerCase()} of story time. When that much time has passed, press Healed on the hero page.` : "It needs no healing."}` : "");
         small = worst ? worst.desc : null;
         tag = before <= 0 ? "fightLost" : "fightWon";
       }
@@ -1426,7 +1798,7 @@ export function lifecycleButtons() {
     el("div", { class: "row-actions" },
       el("button", { class: "btn ghost", "data-bot": "lifecycle", "data-bot-kind": "session", onclick: () => openLifecycle("session") }, "End session"),
       el("button", { class: "btn ghost", "data-bot": "lifecycle", "data-bot-kind": "adventure", onclick: () => openLifecycle("adventure") }, "End adventure"),
-      Store.canUndo() ? el("button", { class: "btn warn", onclick: () => { Store.undo(); showToast("Last lifecycle change undone."); } }, `Undo ${Store.undoLabel()}`) : null));
+      undoButton("btn warn")));
 }
 
 /**
@@ -1449,6 +1821,30 @@ export function joinCombat(combat, combatant) {
   dealCard(combat, combatant);
   save(combat);
   return combatant;
+}
+
+/**
+ * How hard a foe is for this hero, by the odds: how long each needs to put the other down, from
+ * their own dice, damage, Health and Armor. A guide for choosing, nothing more; no rule uses it.
+ */
+export function toughness(profile, hero = Store.activeCharacter(), count = 5) {
+  if (!hero) return null;
+  const s = Derived.summary(hero);
+  const hits = (dice) => 1 - (5 / 6) ** Math.max(1, dice);
+  const a = s.attributes;
+  const foe = combatantFromProfile(profile, { count });
+  // Minions fall one for each point of damage, and a group helps itself: up to +9 dice.
+  const mine = hits(Math.max(a.fighting, a.agility)) * Math.max(0.3, s.slugfest - foe.armor);
+  const theirs = hits(Math.max(foe.attrs?.fighting || 1, foe.attrs?.agility || 1)) * Math.max(0.3, foe.slugfest - s.armor.value);
+  const edge = (s.maxHealth / theirs) / (foe.health / mine);
+  return { edge, fair: edge >= 0.9 && edge <= 4, word: edge > 4 ? "Easy" : edge >= 1.6 ? "You should win" : edge >= 0.9 ? "An even fight" : edge >= 0.45 ? "Hard" : "Very hard" };
+}
+/** One a new player can beat, or the closest there is: "Pick for me" should not end the game. */
+export function pickFair(pool, hero = Store.activeCharacter()) {
+  const rated = pool.map((p) => ({ p, t: toughness(p, hero) })).filter((x) => x.t);
+  if (!rated.length) return pickOne(pool);
+  const fair = rated.filter((x) => x.t.fair);
+  return fair.length ? pickOne(fair).p : rated.sort((x, y) => y.t.edge - x.t.edge)[0].p;
 }
 
 /** A combatant with nothing but a name — for an enemy the player is inventing on the spot. */

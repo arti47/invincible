@@ -5,6 +5,18 @@ export const BANE = 1;
 export const SCHEMA_VERSION = 1;
 export const STORAGE_PREFIX = "invincible:";
 
+/**
+ * The one way anything is saved. When the phone has no room left the write is refused by the
+ * browser; the undo copy is given up first, and if that is not enough the player is TOLD — a
+ * refused save used to be swallowed, and play went on with nothing being kept.
+ */
+export const UNDO_KEY = `${STORAGE_PREFIX}undo`;
+export function putItem(key, text) {
+  try { localStorage.setItem(key, text); return true; } catch { /* full: try again without the undo copy */ }
+  try { localStorage.removeItem(UNDO_KEY); localStorage.setItem(key, text); return true; }
+  catch { document.dispatchEvent(new CustomEvent("storage-full")); return false; }
+}
+
 /* ---------------------------------------------------------------- DOM helpers */
 
 export function el(tag, attrs = {}, ...children) {

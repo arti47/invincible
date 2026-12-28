@@ -117,7 +117,28 @@ export function armorRating(character) {
   for (const item of character.inventory?.items || []) {
     if (item.equipped && item.armor) { sources.push({ name: item.name, value: item.armor }); best = Math.max(best, item.armor); }
   }
+  // A raised shield (BARRIER, COLD CONTROL) is armor too, until something gets through it.
+  for (const b of character.state?.scene?.barriers || []) {
+    sources.push({ name: b.name, value: b.armor, barrier: true }); best = Math.max(best, b.armor);
+  }
   return { value: best, sources };
+}
+
+/** "dead", "dying" (an injury that kills unless someone steps in), or null. */
+export function fate(character) {
+  if (character?.state?.dead) return "dead";
+  return character?.state?.dying?.active ? "dying" : null;
+}
+
+/** Dice a hero's own conditions cost an attack: darkness every attack, a storm only shooting. */
+export function attackConditionMods(conditions, kind) {
+  const out = [];
+  for (const [key, on] of Object.entries(conditions || {})) {
+    const def = on ? R.findCondition(key) : null;
+    if (def?.effect?.attackDice) out.push({ label: def.name, value: def.effect.attackDice });
+    if (kind === "shooting" && def?.effect?.shootingDice) out.push({ label: def.name, value: def.effect.shootingDice });
+  }
+  return out;
 }
 
 /* ---------------------------------------------------------------- alternate forms */

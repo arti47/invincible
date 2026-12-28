@@ -1,6 +1,6 @@
 // settings.js — feature/content toggles. Off by default; explicit choice beats defaults.
 
-import { STORAGE_PREFIX } from "./core.js";
+import { STORAGE_PREFIX, putItem } from "./core.js";
 
 const KEY = (k) => `${STORAGE_PREFIX}setting:${k}`;
 
@@ -9,7 +9,7 @@ function read(k) {
   catch { return undefined; }
 }
 function write(k, v) {
-  try { localStorage.setItem(KEY(k), JSON.stringify(v)); } catch { /* storage unavailable */ }
+  putItem(KEY(k), JSON.stringify(v));
 }
 
 export const TOGGLES = [

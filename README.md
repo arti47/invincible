@@ -45,8 +45,9 @@ Solo mode and the GM screen are off by default; turn them on in **Settings**.
 
 ## Multiplayer (optional)
 
-The app is local-first and fully functional with no configuration. To share a party, combat
-tracker and roll log:
+The app is local-first and fully functional with no configuration. Players can join a campaign
+with a code and show up in the GM's party list. **Fights, dice and the story are not sent between
+phones yet**: play those on one device. To turn the party list on:
 
 1. Create a Firebase project. Enable **Realtime Database**, **Storage** and **anonymous
    authentication** (optionally Google sign-in for cross-device linking).

@@ -1,0 +1,1058 @@
+{
+ "mid": {
+  "invincible:activeCharacter": "char_my72e426",
+  "invincible:setting:soloMode": true,
+  "invincible:solo": {
+   "crisisLevel": 0,
+   "alert": "Criminal danger: A tip arrives about an assassination plot against an international leader. Complication: Distress signal: someone else needs urgent help mid-crisis.",
+   "crises": [],
+   "timers": [
+    {
+     "id": "timer_my72ewwegf83pe",
+     "name": "A tip arrives about an assassination plot against an international leader.",
+     "proximity": "distant",
+     "crisisId": "crisis_my72e5afabmgyq",
+     "detail": "Complication: Distress signal: someone else needs urgent help mid-crisis."
+    }
+   ],
+   "allies": [],
+   "objectives": [
+    {
+     "id": "obj_my72exh8hblybt",
+     "name": "Stop it: A tip arrives about an assassination plot against an international leader",
+     "status": "manageable",
+     "karma": 2
+    }
+   ],
+   "encounter": null,
+   "mode": "alert",
+   "log": [
+    {
+     "id": "log_my72exh8hisus4",
+     "at": 1798449528572,
+     "text": "Your hero's goal: Stop it: A tip arrives about an assassination plot against an international leader. (Objective: Manageable, pays 2 karma)",
+     "note": ""
+    },
+    {
+     "id": "log_my72ewwe2p3ua7",
+     "at": 1798449527822,
+     "text": "Your hero takes it on: A tip arrives about an assassination plot against an international leader. (How close it is (crisis timer): Distant)",
+     "note": ""
+    },
+    {
+     "id": "log_my72e6e9gf83pe",
+     "at": 1798449493473,
+     "text": "All quiet: nothing new happens. (Event check: rolled 6. No event.)",
+     "note": ""
+    },
+    {
+     "id": "log_my72e5agiy91v0",
+     "at": 1798449492040,
+     "text": "A tip arrives about an assassination plot against an international leader. To make it harder: Distress signal: someone else needs urgent help mid-crisis. (Crisis alert \u2014 Criminal danger)",
+     "note": ""
+    }
+   ],
+   "eventChecks": 1,
+   "awaitingSocial": false,
+   "lastOracle": {
+    "kind": "Event check 6",
+    "text": "No event.",
+    "detail": "No event.",
+    "at": 1798449493473
+   },
+   "place": null,
+   "resolved": 0,
+   "alertParts": {
+    "kind": "Criminal danger",
+    "headline": "A tip arrives about an assassination plot against an international leader.",
+    "complication": "Distress signal: someone else needs urgent help mid-crisis."
+   },
+   "showAllLog": false,
+   "closed": false,
+   "struck": false,
+   "fightOver": false,
+   "skipAllyPrompt": false,
+   "skipEncounterPrompt": false,
+   "heroId": "char_my72e426"
+  },
+  "invincible:journal": {
+   "sessions": [
+    {
+     "id": "sess_my72e5afo73dt5",
+     "title": "A tip arrives about an assassination plot against an international leader.",
+     "characterId": "char_my72e426",
+     "startedAt": 1798449492039,
+     "endedAt": null
+    }
+   ],
+   "entries": [
+    {
+     "id": "jr_my72e5agtxxdh9",
+     "seq": 1,
+     "at": 1798449492040,
+     "kind": "solo",
+     "text": "A tip arrives about an assassination plot against an international leader. To make it harder: Distress signal: someone else needs urgent help mid-crisis.",
+     "detail": {
+      "tag": "alert",
+      "fine": "Crisis alert \u2014 Criminal danger"
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    },
+    {
+     "id": "jr_my72e6e92p3ua7",
+     "seq": 2,
+     "at": 1798449493473,
+     "kind": "solo",
+     "text": "All quiet: nothing new happens.",
+     "detail": {
+      "tag": "quiet",
+      "fine": "Event check: rolled 6. No event."
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    },
+    {
+     "id": "jr_my72ewwergus26",
+     "seq": 3,
+     "at": 1798449527822,
+     "kind": "solo",
+     "text": "Your hero takes it on: A tip arrives about an assassination plot against an international leader.",
+     "detail": {
+      "tag": "engaged",
+      "fine": "How close it is (crisis timer): Distant"
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    },
+    {
+     "id": "jr_my72exh85toytj",
+     "seq": 4,
+     "at": 1798449528572,
+     "kind": "solo",
+     "text": "Your hero's goal: Stop it: A tip arrives about an assassination plot against an international leader.",
+     "detail": {
+      "tag": "goal",
+      "fine": "Objective: Manageable, pays 2 karma"
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    }
+   ],
+   "seq": 4,
+   "schema": 1
+  },
+  "invincible:characters": [
+   {
+    "id": "char_my72e426",
+    "schemaVersion": 1,
+    "owner": null,
+    "campaignId": null,
+    "identity": {
+     "realName": "",
+     "heroName": "Target-Lock",
+     "rank": "global",
+     "role": "Blaster",
+     "archetype": "The Sharpshooter",
+     "occupation": "Athlete",
+     "powerSources": [
+      "Weapons Arsenal"
+     ],
+     "personality": [
+      "Calm",
+      "Clinical"
+     ],
+     "drive": "Precision. You want to eliminate mistakes so you never miss.",
+     "flaw": "Flamboyant. You always want to be the centre of attention.",
+     "appearance": "",
+     "keyRelationships": [
+      {
+       "name": "",
+       "text": "Diehard fan \u2014 obsessed with your career statistics."
+      }
+     ],
+     "identitySecret": true,
+     "portraitUrl": "",
+     "pregen": false,
+     "solo": true,
+     "reputationBase": 2,
+     "resourcesBase": 4
+    },
+    "attributes": {
+     "fighting": 7,
+     "agility": 9,
+     "strength": 4,
+     "reason": 3,
+     "intuition": 6,
+     "presence": 3
+    },
+    "talents": [
+     {
+      "rank": 1,
+      "name": "Sniper"
+     },
+     {
+      "rank": 1,
+      "name": "Motivator"
+     },
+     {
+      "rank": 1,
+      "name": "Durable"
+     }
+    ],
+    "powers": [
+     {
+      "level": 0,
+      "boosts": [],
+      "limits": [],
+      "name": "BLAST",
+      "note": ""
+     },
+     {
+      "level": 0,
+      "boosts": [
+       "Deadly Blast"
+      ],
+      "limits": [],
+      "name": "BLAST",
+      "note": ""
+     },
+     {
+      "level": 0,
+      "boosts": [],
+      "limits": [],
+      "name": "PROTECTION",
+      "note": ""
+     },
+     {
+      "level": 0,
+      "boosts": [],
+      "limits": [],
+      "name": "SIGNATURE ITEM",
+      "note": ""
+     }
+    ],
+    "drawbacks": [],
+    "inventory": {
+     "items": []
+    },
+    "state": {
+     "health": 12,
+     "resolve": 6,
+     "karma": 0,
+     "reputationGained": 0,
+     "conditions": {},
+     "crits": [],
+     "broken": false,
+     "dying": {
+      "active": false,
+      "deadline": null,
+      "stabiliseAttempted": false
+     },
+     "scene": {
+      "wreckedZones": [],
+      "usedOncePerScene": [],
+      "energyDice": 0,
+      "barriers": []
+     },
+     "session": {
+      "karmaAnswers": {},
+      "badKarmaAnswers": {},
+      "flawState": "active",
+      "flawlessSessions": 0,
+      "spendUnlocked": false,
+      "wreckedZones": [],
+      "stage": "idle"
+     },
+     "altForm": {
+      "active": false,
+      "mode": "highestThree",
+      "source": null
+     },
+     "restFlags": {},
+     "indomitableUsed": false,
+     "loan": null
+    },
+    "notes": "",
+    "advancementLog": [],
+    "createdAt": 1798449490446,
+    "updatedAt": 1798449490448
+   }
+  ]
+ },
+ "fight": {
+  "invincible:activeCharacter": "char_my72e426",
+  "invincible:setting:soloMode": true,
+  "invincible:solo": {
+   "crisisLevel": 0,
+   "alert": "Criminal danger: A tip arrives about an assassination plot against an international leader. Complication: Distress signal: someone else needs urgent help mid-crisis.",
+   "crises": [],
+   "timers": [
+    {
+     "id": "timer_my72ewwegf83pe",
+     "name": "A tip arrives about an assassination plot against an international leader.",
+     "proximity": "distant",
+     "crisisId": "crisis_my72e5afabmgyq",
+     "detail": "Complication: Distress signal: someone else needs urgent help mid-crisis."
+    }
+   ],
+   "allies": [],
+   "objectives": [
+    {
+     "id": "obj_my72exh8hblybt",
+     "name": "Stop it: A tip arrives about an assassination plot against an international leader",
+     "status": "manageable",
+     "karma": 2
+    }
+   ],
+   "encounter": null,
+   "mode": "alert",
+   "log": [
+    {
+     "id": "log_my72ez0xiy91v0",
+     "at": 1798449530577,
+     "text": "A fight breaks out! Rokk against your hero.",
+     "note": ""
+    },
+    {
+     "id": "log_my72exh8hisus4",
+     "at": 1798449528572,
+     "text": "Your hero's goal: Stop it: A tip arrives about an assassination plot against an international leader. (Objective: Manageable, pays 2 karma)",
+     "note": ""
+    },
+    {
+     "id": "log_my72ewwe2p3ua7",
+     "at": 1798449527822,
+     "text": "Your hero takes it on: A tip arrives about an assassination plot against an international leader. (How close it is (crisis timer): Distant)",
+     "note": ""
+    },
+    {
+     "id": "log_my72e6e9gf83pe",
+     "at": 1798449493473,
+     "text": "All quiet: nothing new happens. (Event check: rolled 6. No event.)",
+     "note": ""
+    },
+    {
+     "id": "log_my72e5agiy91v0",
+     "at": 1798449492040,
+     "text": "A tip arrives about an assassination plot against an international leader. To make it harder: Distress signal: someone else needs urgent help mid-crisis. (Crisis alert \u2014 Criminal danger)",
+     "note": ""
+    }
+   ],
+   "eventChecks": 1,
+   "awaitingSocial": false,
+   "lastOracle": {
+    "kind": "Event check 6",
+    "text": "No event.",
+    "detail": "No event.",
+    "at": 1798449493473
+   },
+   "place": null,
+   "resolved": 0,
+   "alertParts": {
+    "kind": "Criminal danger",
+    "headline": "A tip arrives about an assassination plot against an international leader.",
+    "complication": "Distress signal: someone else needs urgent help mid-crisis."
+   },
+   "showAllLog": false,
+   "closed": false,
+   "struck": false,
+   "fightOver": false,
+   "skipAllyPrompt": false,
+   "skipEncounterPrompt": false,
+   "heroId": "char_my72e426"
+  },
+  "invincible:journal": {
+   "sessions": [
+    {
+     "id": "sess_my72e5afo73dt5",
+     "title": "A tip arrives about an assassination plot against an international leader.",
+     "characterId": "char_my72e426",
+     "startedAt": 1798449492039,
+     "endedAt": null
+    }
+   ],
+   "entries": [
+    {
+     "id": "jr_my72e5agtxxdh9",
+     "seq": 1,
+     "at": 1798449492040,
+     "kind": "solo",
+     "text": "A tip arrives about an assassination plot against an international leader. To make it harder: Distress signal: someone else needs urgent help mid-crisis.",
+     "detail": {
+      "tag": "alert",
+      "fine": "Crisis alert \u2014 Criminal danger"
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    },
+    {
+     "id": "jr_my72e6e92p3ua7",
+     "seq": 2,
+     "at": 1798449493473,
+     "kind": "solo",
+     "text": "All quiet: nothing new happens.",
+     "detail": {
+      "tag": "quiet",
+      "fine": "Event check: rolled 6. No event."
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    },
+    {
+     "id": "jr_my72ewwergus26",
+     "seq": 3,
+     "at": 1798449527822,
+     "kind": "solo",
+     "text": "Your hero takes it on: A tip arrives about an assassination plot against an international leader.",
+     "detail": {
+      "tag": "engaged",
+      "fine": "How close it is (crisis timer): Distant"
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    },
+    {
+     "id": "jr_my72exh85toytj",
+     "seq": 4,
+     "at": 1798449528572,
+     "kind": "solo",
+     "text": "Your hero's goal: Stop it: A tip arrives about an assassination plot against an international leader.",
+     "detail": {
+      "tag": "goal",
+      "fine": "Objective: Manageable, pays 2 karma"
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    },
+    {
+     "id": "jr_my72ez0xtxxdh9",
+     "seq": 5,
+     "at": 1798449530577,
+     "kind": "solo",
+     "text": "A fight breaks out! Rokk against your hero.",
+     "detail": {
+      "tag": "fight",
+      "fine": null
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    }
+   ],
+   "seq": 5,
+   "schema": 1
+  },
+  "invincible:combat": {
+   "active": true,
+   "round": 1,
+   "combatants": [
+    {
+     "id": "cbt_my72ez0ajw6fxp",
+     "refId": "char_my72e426",
+     "name": "Target-Lock",
+     "side": "hero",
+     "attrs": {
+      "fighting": 7,
+      "agility": 9,
+      "strength": 4,
+      "reason": 3,
+      "intuition": 6,
+      "presence": 3
+     },
+     "health": 12,
+     "maxHealth": 12,
+     "resolve": 6,
+     "maxResolve": 6,
+     "armor": 2,
+     "slugfest": 2,
+     "conditions": {},
+     "altitude": "ground",
+     "zone": 1,
+     "minionCount": 0,
+     "huge": false,
+     "card": 2,
+     "acted": false,
+     "fastReflexes": false,
+     "actions": {
+      "full": true,
+      "quick": true
+     },
+     "held": false
+    },
+    {
+     "id": "cbt_my72ez099h6hfu",
+     "refId": null,
+     "name": "Rokk",
+     "side": "adversary",
+     "attrs": {
+      "fighting": 3,
+      "agility": 3,
+      "strength": 3,
+      "reason": 2,
+      "intuition": 2,
+      "presence": 2
+     },
+     "health": 4,
+     "maxHealth": 4,
+     "resolve": 3,
+     "maxResolve": 3,
+     "armor": 0,
+     "slugfest": 2,
+     "conditions": {},
+     "altitude": "ground",
+     "zone": 1,
+     "minionCount": 0,
+     "huge": false,
+     "card": 8,
+     "acted": false,
+     "actions": {
+      "full": true,
+      "quick": true
+     },
+     "held": false
+    }
+   ],
+   "wreckedZones": [],
+   "log": [],
+   "startedAt": 1798449530553
+  },
+  "invincible:characters": [
+   {
+    "id": "char_my72e426",
+    "schemaVersion": 1,
+    "owner": null,
+    "campaignId": null,
+    "identity": {
+     "realName": "",
+     "heroName": "Target-Lock",
+     "rank": "global",
+     "role": "Blaster",
+     "archetype": "The Sharpshooter",
+     "occupation": "Athlete",
+     "powerSources": [
+      "Weapons Arsenal"
+     ],
+     "personality": [
+      "Calm",
+      "Clinical"
+     ],
+     "drive": "Precision. You want to eliminate mistakes so you never miss.",
+     "flaw": "Flamboyant. You always want to be the centre of attention.",
+     "appearance": "",
+     "keyRelationships": [
+      {
+       "name": "",
+       "text": "Diehard fan \u2014 obsessed with your career statistics."
+      }
+     ],
+     "identitySecret": true,
+     "portraitUrl": "",
+     "pregen": false,
+     "solo": true,
+     "reputationBase": 2,
+     "resourcesBase": 4
+    },
+    "attributes": {
+     "fighting": 7,
+     "agility": 9,
+     "strength": 4,
+     "reason": 3,
+     "intuition": 6,
+     "presence": 3
+    },
+    "talents": [
+     {
+      "rank": 1,
+      "name": "Sniper"
+     },
+     {
+      "rank": 1,
+      "name": "Motivator"
+     },
+     {
+      "rank": 1,
+      "name": "Durable"
+     }
+    ],
+    "powers": [
+     {
+      "level": 0,
+      "boosts": [],
+      "limits": [],
+      "name": "BLAST",
+      "note": ""
+     },
+     {
+      "level": 0,
+      "boosts": [
+       "Deadly Blast"
+      ],
+      "limits": [],
+      "name": "BLAST",
+      "note": ""
+     },
+     {
+      "level": 0,
+      "boosts": [],
+      "limits": [],
+      "name": "PROTECTION",
+      "note": ""
+     },
+     {
+      "level": 0,
+      "boosts": [],
+      "limits": [],
+      "name": "SIGNATURE ITEM",
+      "note": ""
+     }
+    ],
+    "drawbacks": [],
+    "inventory": {
+     "items": []
+    },
+    "state": {
+     "health": 12,
+     "resolve": 6,
+     "karma": 0,
+     "reputationGained": 0,
+     "conditions": {},
+     "crits": [],
+     "broken": false,
+     "dying": {
+      "active": false,
+      "deadline": null,
+      "stabiliseAttempted": false
+     },
+     "scene": {
+      "wreckedZones": [],
+      "usedOncePerScene": [],
+      "energyDice": 0,
+      "barriers": []
+     },
+     "session": {
+      "karmaAnswers": {},
+      "badKarmaAnswers": {},
+      "flawState": "active",
+      "flawlessSessions": 0,
+      "spendUnlocked": false,
+      "wreckedZones": [],
+      "stage": "idle"
+     },
+     "altForm": {
+      "active": false,
+      "mode": "highestThree",
+      "source": null
+     },
+     "restFlags": {},
+     "indomitableUsed": false,
+     "loan": null
+    },
+    "notes": "",
+    "advancementLog": [],
+    "createdAt": 1798449490446,
+    "updatedAt": 1798449490448
+   }
+  ]
+ },
+ "foeturn": {
+  "invincible:activeCharacter": "char_my72e426",
+  "invincible:setting:soloMode": true,
+  "invincible:solo": {
+   "crisisLevel": 0,
+   "alert": "Criminal danger: A tip arrives about an assassination plot against an international leader. Complication: Distress signal: someone else needs urgent help mid-crisis.",
+   "crises": [],
+   "timers": [
+    {
+     "id": "timer_my72ewwegf83pe",
+     "name": "A tip arrives about an assassination plot against an international leader.",
+     "proximity": "distant",
+     "crisisId": "crisis_my72e5afabmgyq",
+     "detail": "Complication: Distress signal: someone else needs urgent help mid-crisis."
+    }
+   ],
+   "allies": [],
+   "objectives": [
+    {
+     "id": "obj_my72exh8hblybt",
+     "name": "Stop it: A tip arrives about an assassination plot against an international leader",
+     "status": "manageable",
+     "karma": 2
+    }
+   ],
+   "encounter": null,
+   "mode": "alert",
+   "log": [
+    {
+     "id": "log_my72ez0xiy91v0",
+     "at": 1798449530577,
+     "text": "A fight breaks out! Rokk against your hero.",
+     "note": ""
+    },
+    {
+     "id": "log_my72exh8hisus4",
+     "at": 1798449528572,
+     "text": "Your hero's goal: Stop it: A tip arrives about an assassination plot against an international leader. (Objective: Manageable, pays 2 karma)",
+     "note": ""
+    },
+    {
+     "id": "log_my72ewwe2p3ua7",
+     "at": 1798449527822,
+     "text": "Your hero takes it on: A tip arrives about an assassination plot against an international leader. (How close it is (crisis timer): Distant)",
+     "note": ""
+    },
+    {
+     "id": "log_my72e6e9gf83pe",
+     "at": 1798449493473,
+     "text": "All quiet: nothing new happens. (Event check: rolled 6. No event.)",
+     "note": ""
+    },
+    {
+     "id": "log_my72e5agiy91v0",
+     "at": 1798449492040,
+     "text": "A tip arrives about an assassination plot against an international leader. To make it harder: Distress signal: someone else needs urgent help mid-crisis. (Crisis alert \u2014 Criminal danger)",
+     "note": ""
+    }
+   ],
+   "eventChecks": 1,
+   "awaitingSocial": false,
+   "lastOracle": {
+    "kind": "Event check 6",
+    "text": "No event.",
+    "detail": "No event.",
+    "at": 1798449493473
+   },
+   "place": null,
+   "resolved": 0,
+   "alertParts": {
+    "kind": "Criminal danger",
+    "headline": "A tip arrives about an assassination plot against an international leader.",
+    "complication": "Distress signal: someone else needs urgent help mid-crisis."
+   },
+   "showAllLog": false,
+   "closed": false,
+   "struck": false,
+   "fightOver": false,
+   "skipAllyPrompt": false,
+   "skipEncounterPrompt": false,
+   "heroId": "char_my72e426"
+  },
+  "invincible:journal": {
+   "sessions": [
+    {
+     "id": "sess_my72e5afo73dt5",
+     "title": "A tip arrives about an assassination plot against an international leader.",
+     "characterId": "char_my72e426",
+     "startedAt": 1798449492039,
+     "endedAt": null
+    }
+   ],
+   "entries": [
+    {
+     "id": "jr_my72e5agtxxdh9",
+     "seq": 1,
+     "at": 1798449492040,
+     "kind": "solo",
+     "text": "A tip arrives about an assassination plot against an international leader. To make it harder: Distress signal: someone else needs urgent help mid-crisis.",
+     "detail": {
+      "tag": "alert",
+      "fine": "Crisis alert \u2014 Criminal danger"
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    },
+    {
+     "id": "jr_my72e6e92p3ua7",
+     "seq": 2,
+     "at": 1798449493473,
+     "kind": "solo",
+     "text": "All quiet: nothing new happens.",
+     "detail": {
+      "tag": "quiet",
+      "fine": "Event check: rolled 6. No event."
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    },
+    {
+     "id": "jr_my72ewwergus26",
+     "seq": 3,
+     "at": 1798449527822,
+     "kind": "solo",
+     "text": "Your hero takes it on: A tip arrives about an assassination plot against an international leader.",
+     "detail": {
+      "tag": "engaged",
+      "fine": "How close it is (crisis timer): Distant"
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    },
+    {
+     "id": "jr_my72exh85toytj",
+     "seq": 4,
+     "at": 1798449528572,
+     "kind": "solo",
+     "text": "Your hero's goal: Stop it: A tip arrives about an assassination plot against an international leader.",
+     "detail": {
+      "tag": "goal",
+      "fine": "Objective: Manageable, pays 2 karma"
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    },
+    {
+     "id": "jr_my72ez0xtxxdh9",
+     "seq": 5,
+     "at": 1798449530577,
+     "kind": "solo",
+     "text": "A fight breaks out! Rokk against your hero.",
+     "detail": {
+      "tag": "fight",
+      "fine": null
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    },
+    {
+     "id": "jr_my72ezxwjfrrtc",
+     "seq": 6,
+     "at": 1798449531764,
+     "kind": "state",
+     "text": "Target-Lock waits this turn.",
+     "detail": {
+      "tag": "hold"
+     },
+     "sessionId": "sess_my72e5afo73dt5",
+     "characterId": "char_my72e426",
+     "note": ""
+    }
+   ],
+   "seq": 6,
+   "schema": 1
+  },
+  "invincible:combat": {
+   "active": true,
+   "round": 1,
+   "combatants": [
+    {
+     "id": "cbt_my72ez0ajw6fxp",
+     "refId": "char_my72e426",
+     "name": "Target-Lock",
+     "side": "hero",
+     "attrs": {
+      "fighting": 7,
+      "agility": 9,
+      "strength": 4,
+      "reason": 3,
+      "intuition": 6,
+      "presence": 3
+     },
+     "health": 12,
+     "maxHealth": 12,
+     "resolve": 6,
+     "maxResolve": 6,
+     "armor": 2,
+     "slugfest": 2,
+     "conditions": {},
+     "altitude": "ground",
+     "zone": 1,
+     "minionCount": 0,
+     "huge": false,
+     "card": 2,
+     "acted": true,
+     "fastReflexes": false,
+     "actions": {
+      "full": true,
+      "quick": true
+     },
+     "held": false
+    },
+    {
+     "id": "cbt_my72ez099h6hfu",
+     "refId": null,
+     "name": "Rokk",
+     "side": "adversary",
+     "attrs": {
+      "fighting": 3,
+      "agility": 3,
+      "strength": 3,
+      "reason": 2,
+      "intuition": 2,
+      "presence": 2
+     },
+     "health": 4,
+     "maxHealth": 4,
+     "resolve": 3,
+     "maxResolve": 3,
+     "armor": 0,
+     "slugfest": 2,
+     "conditions": {},
+     "altitude": "ground",
+     "zone": 1,
+     "minionCount": 0,
+     "huge": false,
+     "card": 8,
+     "acted": false,
+     "actions": {
+      "full": true,
+      "quick": true
+     },
+     "held": false
+    }
+   ],
+   "wreckedZones": [],
+   "log": [],
+   "startedAt": 1798449530553
+  },
+  "invincible:characters": [
+   {
+    "id": "char_my72e426",
+    "schemaVersion": 1,
+    "owner": null,
+    "campaignId": null,
+    "identity": {
+     "realName": "",
+     "heroName": "Target-Lock",
+     "rank": "global",
+     "role": "Blaster",
+     "archetype": "The Sharpshooter",
+     "occupation": "Athlete",
+     "powerSources": [
+      "Weapons Arsenal"
+     ],
+     "personality": [
+      "Calm",
+      "Clinical"
+     ],
+     "drive": "Precision. You want to eliminate mistakes so you never miss.",
+     "flaw": "Flamboyant. You always want to be the centre of attention.",
+     "appearance": "",
+     "keyRelationships": [
+      {
+       "name": "",
+       "text": "Diehard fan \u2014 obsessed with your career statistics."
+      }
+     ],
+     "identitySecret": true,
+     "portraitUrl": "",
+     "pregen": false,
+     "solo": true,
+     "reputationBase": 2,
+     "resourcesBase": 4
+    },
+    "attributes": {
+     "fighting": 7,
+     "agility": 9,
+     "strength": 4,
+     "reason": 3,
+     "intuition": 6,
+     "presence": 3
+    },
+    "talents": [
+     {
+      "rank": 1,
+      "name": "Sniper"
+     },
+     {
+      "rank": 1,
+      "name": "Motivator"
+     },
+     {
+      "rank": 1,
+      "name": "Durable"
+     }
+    ],
+    "powers": [
+     {
+      "level": 0,
+      "boosts": [],
+      "limits": [],
+      "name": "BLAST",
+      "note": ""
+     },
+     {
+      "level": 0,
+      "boosts": [
+       "Deadly Blast"
+      ],
+      "limits": [],
+      "name": "BLAST",
+      "note": ""
+     },
+     {
+      "level": 0,
+      "boosts": [],
+      "limits": [],
+      "name": "PROTECTION",
+      "note": ""
+     },
+     {
+      "level": 0,
+      "boosts": [],
+      "limits": [],
+      "name": "SIGNATURE ITEM",
+      "note": ""
+     }
+    ],
+    "drawbacks": [],
+    "inventory": {
+     "items": []
+    },
+    "state": {
+     "health": 12,
+     "resolve": 6,
+     "karma": 0,
+     "reputationGained": 0,
+     "conditions": {},
+     "crits": [],
+     "broken": false,
+     "dying": {
+      "active": false,
+      "deadline": null,
+      "stabiliseAttempted": false
+     },
+     "scene": {
+      "wreckedZones": [],
+      "usedOncePerScene": [],
+      "energyDice": 0,
+      "barriers": []
+     },
+     "session": {
+      "karmaAnswers": {},
+      "badKarmaAnswers": {},
+      "flawState": "active",
+      "flawlessSessions": 0,
+      "spendUnlocked": false,
+      "wreckedZones": [],
+      "stage": "idle"
+     },
+     "altForm": {
+      "active": false,
+      "mode": "highestThree",
+      "source": null
+     },
+     "restFlags": {},
+     "indomitableUsed": false,
+     "loan": null
+    },
+    "notes": "",
+    "advancementLog": [],
+    "createdAt": 1798449490446,
+    "updatedAt": 1798449490448
+   }
+  ]
+ }
+}

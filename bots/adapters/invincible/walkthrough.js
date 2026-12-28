@@ -122,12 +122,12 @@ async function chapterCreate(d) {
   await d.rec(CH.create, "Step 6 — Talents and a drawback", { rules: ["talents", "drawbacks", "trade-talent"], note: "Hard Hitter (hero talent), Streetwise (the Investigator's occupation talent, picked here because talents come before occupation in the wizard), Durable (the solo free talent, +2 Health) and Insightful — an extra talent that costs 1 attribute point, paid by the drawback: Obsessed (the man who framed my father) gives 1 point back." });
   await d.press("Next");
   await d.select("Investigator");
-  await d.press("Pick for me (roll D3)", { nth: 1 });               // key relationship
+  await d.press("Pick for me", { nth: 1 });               // key relationship
   await d.rec(CH.create, "Step 7 — Occupation: Investigator", { rules: ["occupation"] });
   await d.press("Next");
   await d.press("Roll both");
-  await d.press("Pick for me (roll D3)", { nth: 0 });
-  await d.press("Pick for me (roll D3)", { nth: 1 });
+  await d.press("Pick for me", { nth: 0 });
+  await d.press("Pick for me", { nth: 1 });
   await d.rec(CH.create, "Step 8 — Personality, drive and flaw", { rules: ["identity"] });
   await d.press("Next");
   await d.type("Dana Reyes", 0);
@@ -370,12 +370,13 @@ async function attackFlow(d, title, plan) {
     const st = await d.state();
     const t = (st.dialog && st.dialog.title) || "";
     if (!st.dialog) break;
-    if (/attacks — how\?/.test(t)) { await d.press(plan.kind); continue; }
+    if (/attacks — how\?/.test(t)) { await d.press(st.buttons.some((b) => b.startsWith(plan.kind)) ? plan.kind : "Slugfest"); continue; }   // no gun, no Shooting
     if (/whom\?/.test(t)) { await d.press(plan.target); continue; }
     if (/^Does .* (block|dodge)\?/.test(t)) {
       const want = { oracle: "Let the app choose", block: "block it", dodge: "dodge it", none: "No defence" }[plan.defence || "none"];
       await d.press((await d.has(want)) ? want : "No defence"); continue;
     }
+    if (/^Shoot with what/.test(t)) { await d.press(st.buttons.find((b) => !/^(Skip|Close|Cancel)/.test(b) && /damage|power/i.test(b)) || st.buttons.find((b) => !/^(Skip|Close|Cancel)/.test(b))); continue; }
     if (/^Weapon\?/.test(t)) { await d.press(plan.weapon || "Unarmed"); continue; }
     if (/Anything modifying/.test(t)) { await d.press((await d.has("unaware")) ? "unaware" : "Neither"); continue; }
     break;
@@ -397,10 +398,12 @@ async function attackFlow(d, title, plan) {
     await d.press(plan.stunt, { exact: true });
     await d.rec(CH.fight, `Stunt: ${plan.stunt}`, { rules: ["stunts"] });
   }
-  if (await d.has("Lose ", {})) await d.press("Lose ");
+  // Spelled out in full: a loose "Lose " also matches "Close the board".
+  const lose = (await d.state()).buttons.find((b) => /^(Lose|.+ loses) \d+ Health/.test(b));
+  if (lose) await d.press(lose);
   else if (await d.has("Apply", {})) await d.press("Apply");
   else if (await d.has("Counterattack for")) { await d.press("Counterattack for"); }
-  else await d.tryPress("Done", { exact: true });
+  else if (!(await d.tryPress("Done", { exact: true }))) await d.tryPress("Carry on", { exact: true });
   await d.settle(200);
   if (await d.dialogOpen()) await answerPrompts(d);
   return r;
@@ -465,6 +468,12 @@ async function chapterFight(d, foe = "Gangsters") {
         await attackFlow(d, plan.title, plan);
       }
     } else {
+      if (!keys.includes("attack-mine")) {                          // held or snared: it can only try to get free
+        await d.press(attack.label);
+        await d.rec(CH.fight, `${who} tries to get free`, { rules: ["condition-immobilised"] });
+        if (await d.dialogOpen()) await attackFlow(d, `${who} attacks Upholder`, { kind: "Slugfest", target: "Upholder", defence: "none", rules: ["attack-slugfest"] });
+        continue;
+      }
       await d.press(`I choose what ${who} does`);
       const rog = /Rognarr/.test(who);
       await attackFlow(d, `${who} attacks Upholder`, rog
@@ -674,7 +683,7 @@ async function chapterKarma(d) {
   await d.press("Notes", { exact: true });
   await d.press("Karma & advancement");
   await d.rec(CH.karma, "Karma & advancement", { rules: ["karma-spend", "training-discount", "karma-floor"], note: "Spending is unlocked because Head home closed the session in a safe place. Training Facilities take 1/10 off every personal improvement." });
-  await d.press("New talent");
+  await d.press("A new talent");
   if (await d.dialogOpen() && /improving/i.test(((await d.state()).dialog || {}).text || "")) { await d.type("Determined"); await d.press("OK"); }
   await d.rec(CH.karma, "Trying to buy a talent with 1 karma", { rules: ["karma-spend", "karma-floor"], note: "Refused before anything is spent: 9 needed. Karma never goes below 0." });
   await d.closeDialogs();

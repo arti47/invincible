@@ -178,6 +178,58 @@ export function stuntsFor(kind, { huge = false } = {}) {
   return list.filter((s) => !banned.includes(s.name));
 }
 
+/** Weapons that shoot carry a range; the rest are swung. A weapon of the player's own can do either. */
+export const shoots = (item) => Array.isArray(item?.range) || typeof item?.range === "string";
+export const isStunWeapon = (item) => (item?.features || []).some((f) => /^stun$/i.test(f));
+
+/** An entry's power can be used as an attack at all, and which kind (a "Requires Touch" limit makes it a slugfest). */
+export function powerAttackKind(entry) {
+  const def = R.findPower(entry?.name);
+  if (!def) return null;
+  const text = def.summary || "";
+  const kind = def.attack || (/shooting attack/i.test(text) ? "shooting" : /slugfest attack/i.test(text) ? "slugfest" : null);
+  if (!kind || (!def.attack && R.powerValue(def, "damage", entry.level || 0) === undefined && !def.condition)) return null;
+  return kind === "shooting" && hasLimit(entry, "Requires Touch") ? "slugfest" : kind;
+}
+const has = (list, name) => (list || []).some((b) => String(b).toLowerCase() === name.toLowerCase());
+const hasBoost = (entry, name) => has(entry?.boosts, name);
+const hasLimit = (entry, name) => has(entry?.limits, name);
+
+/** What a power's own text says its attack does besides damage. Read by the board and the Hero tab. */
+export function powerAttackRules(entry) {
+  const def = R.findPower(entry?.name);
+  if (!def) return {};
+  const text = def.summary || "";
+  const mental = hasBoost(entry, "Mental Stun") || hasBoost(entry, "Mental Affliction");
+  return {
+    noDamage: /(inflict|deal)(s|ing) no damage/i.test(text),
+    beatArmor: /beats armor/i.test(text) && !mental,          // the effect lands only past the armor
+    asStress: !!def.damageAsStress,
+    onlyDouble: /only (the )?double damage/i.test(text),
+    noStunts: /no (shooting )?stunts/i.test(text),
+    halvesArmor: !!def.halvesArmor,
+    condition: def.condition || null,
+    potent: hasBoost(entry, "Potent Affliction"),
+    resist: def.condition === "stunned" ? { penalty: hasBoost(entry, "Potent Stun") ? -2 : 0 } : null,
+    breakFree: def.breakFreeDice ? R.powerValue(def, "breakFreeDice", entry.level || 0) : 0,
+    setsFire: def.name === "FIRE CONTROL",
+    noCounter: /never triggers a counterattack/i.test(text),
+    mental,
+  };
+}
+
+/** Which stunts this attack can really buy: the ones its power, its weapon and its target allow. */
+export function stuntsAllowed(kind, meta = {}, { huge = false, minion = false, others = 1 } = {}) {
+  if (meta.noStunts) return [];
+  let list = stuntsFor(kind, { huge });
+  if (meta.onlyDouble) list = list.filter((s) => s.name === "Double Damage");
+  // Doubling, stunning and wounding all need damage to work with.
+  if (meta.noDamage && !meta.beatArmor) list = list.filter((s) => !["Double Damage", "Stun", "Suppressed", "Deadly Hit", "Trick Shot"].includes(s.name));
+  if (!meta.sharp || minion) list = list.filter((s) => s.name !== "Deadly Hit");
+  if (!others) list = list.filter((s) => s.name !== "Bang Heads" && s.name !== "Trick Shot");
+  return list;
+}
+
 export function attackDamage(character, kind, { weapon = null, power = null, powerLevel = 0 } = {}) {
   if (power) {
     const def = R.findPower(power);
@@ -203,6 +255,8 @@ export function makeAttack(character, kind, opts = {}) {
   if (!conf) throw new Error(`Unknown attack kind: ${kind}`);
   const situational = [];
   if (opts.unaware) situational.push({ label: "Unaware/restrained target", value: 2 });
+  // Darkness and storms on the hero's own sheet (injuries and afflictions are already in the pool).
+  situational.push(...Derived.attackConditionMods(character.state?.conditions, kind));
   if (opts.wreckBonus) situational.push({ label: "Wrecking the zone", value: opts.wreckBonus });
   if (opts.underMinimumRange) situational.push({ label: "Inside minimum range", value: -3 });
   if (opts.weapon?.bonus) situational.push({ label: opts.weapon.name, value: opts.weapon.bonus });
@@ -214,7 +268,10 @@ export function makeAttack(character, kind, opts = {}) {
   if (opts.quickAction && kind === "slugfest" && R.hasTalent(character, "Martial Arts")) situational.push({ label: "Martial Arts (quick action)", value: -2 });
   if (opts.quickAction && kind === "shooting" && R.hasTalent(character, "Rapid Fire")) situational.push({ label: "Rapid Fire (quick action)", value: -2 });
 
-  const r = roll(character, conf.attr, `${conf.label}${opts.targetName ? ` → ${opts.targetName}` : ""}`, {
+  // "Mental Stun": a mental attribute instead of AGILITY — the best one the hero has.
+  const eff = opts.mental ? Derived.effectiveAttributes(character) : null;
+  const attr = eff ? ["reason", "intuition", "presence"].sort((a, b) => eff[b] - eff[a])[0] : conf.attr;
+  const r = roll(character, attr, `${conf.label}${opts.targetName ? ` → ${opts.targetName}` : ""}`, {
     ...opts, situational: [...situational, ...(opts.situational || [])],
     meta: { kind, ...(opts.meta || {}) },
   });
@@ -249,6 +306,11 @@ export function applyDamage(character, amount, { armor = null, ignoreArmor = fal
 
   const before = state.health;
   state.health = Math.max(0, before - after);
+  // A shield holds until it is breached once: the one that was up is gone.
+  if (!ignoreArmor && state.scene?.barriers?.length) {
+    const best = state.scene.barriers.reduce((m, b) => Math.max(m, b.armor), 0);
+    if (best >= armorValue) state.scene.barriers = state.scene.barriers.filter((b) => b.armor !== best);
+  }
   if (state.health > 0) return { damageTaken: after, absorbed: armorValue, broken: false, crit: null };
 
   state.broken = true;
@@ -310,6 +372,13 @@ export function rally(character, { byAlly = false, manualFaces = null } = {}) {
   }
   r.meta.healed = healed;
   return { ok: true, roll: r, healed };
+}
+
+/** The medical gear a hero carries: a kit helps anyone, instruments only someone trained (Ch.4). */
+export function medicalGear(character) {
+  const names = (character?.inventory?.items || []).map((i) => String(i.name).toLowerCase());
+  if (names.includes("medical instruments") && R.hasTalent(character, "Medic")) return 2;
+  return names.includes("first aid kit") ? 1 : 0;
 }
 
 /** Stabilise a dying character — one attempt only (audit A12). */

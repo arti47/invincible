@@ -1404,6 +1404,11 @@ body.no-motion .npc-row[data-group]:hover { transform: none; }
 .crisis-body .crisis-kind { color: #8a0a1a; }
 .crisis-body .crisis-where, .crisis-body .crisis-comp { color: #2b2823; font-family: Georgia, "Times New Roman", serif; }
 .crisis-body .crisis-comp { border-color: #8a5a10; }
+/* The clipping is cream in every theme, so its label cannot take the theme's orange. */
+.crisis-body .crisis-comp strong { color: #7a4a08; }
+.app-note { border-left: 4px solid var(--accent); padding: .1rem 0 .1rem .75rem; margin: .5rem 0; }
+.app-note p { margin: .2rem 0; }
+.app-note ol { margin: .3rem 0; padding-left: 1.2rem; }
 
 /* Altitude bands (rec 19): a cross-section of the scene, orbit to ground. */
 .alt-bands { display: grid; border: 2px solid var(--line); border-radius: var(--radius); overflow: hidden; margin: .2rem 0 .8rem; box-shadow: var(--shadow-sm); }
@@ -1784,3 +1789,9 @@ body.game-mode .toasts { top: calc(64px + env(safe-area-inset-top)); bottom: aut
 .story-finish small { font: 400 .8rem/1.3 var(--font-body); letter-spacing: 0; text-transform: none; color: var(--muted); }
 .vn-goal .btn.tiny { flex: 0 0 auto; padding-inline: .55rem; }
 .vn-goal-steps { gap: .35rem; }
+
+/* Extra effects on a hit: full-width rows, not a ragged stack. */
+.choice.stunt { width: 100%; margin: 0 0 .4rem; }
+.choice.stunt.selected { background: var(--accent); color: #121018; }
+.choice.stunt.selected .choice-hint { color: #121018; }
+.rule-entry { scroll-margin-top: calc(var(--hud-h, 56px) + 72px); }

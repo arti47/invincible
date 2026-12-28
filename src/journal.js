@@ -4,7 +4,7 @@
 // This is the store the roll log and the solo crisis log became. `store.rollLog()` is now a view
 // over the journal's dice entries, so nothing that already wrote a roll had to change.
 
-import { STORAGE_PREFIX, uid, deepClone } from "./core.js";
+import { STORAGE_PREFIX, uid, deepClone, putItem } from "./core.js";
 
 const KEY = `${STORAGE_PREFIX}journal`;
 
@@ -33,7 +33,7 @@ function read() {
 }
 
 function write(j) {
-  try { localStorage.setItem(KEY, JSON.stringify(j)); } catch { /* quota — the prune below guards it */ }
+  putItem(KEY, JSON.stringify(j));   // says so when there is no room left
   document.dispatchEvent(new CustomEvent("journal-changed"));
   return j;
 }

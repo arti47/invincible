@@ -9,7 +9,7 @@ import { D } from "./rules.js";
 import * as Derived from "./derived.js";
 import * as Store from "./store.js";
 import * as Roller from "./roller.js";
-import { usePower, useTalent, showRollResult, askManualFaces, spendStress, PUSH_LABEL, pushNote } from "./power-automation.js";
+import { usePower, useTalent, showRollResult, whenRolled, chargePush, askManualFaces, spendStress, PUSH_LABEL, pushNote } from "./power-automation.js";
 import { Settings } from "./settings.js";
 import * as Journal from "./journal.js";
 import { askTalentSubject, openTeamWizard } from "./wizard.js";
@@ -51,7 +51,7 @@ export function renderResourceHeader(mount) {
         pill("Health", c.state.health, s.maxHealth, "health"),
         pill("Resolve", c.state.resolve, s.maxResolve, "resolve"),
         flat("Karma", c.state.karma, "Karma"),
-        flat("Rep", s.reputation, "Reputation"),
+        flat("Rep", s.reputation, "Reputation: how famous your hero is", "extra"),
         flat("Res", s.resources, "Resources", "extra"),
         s.armor.value ? flat("Armor", s.armor.value, s.armor.sources.map((x) => x.name).join(", "), "extra") : null),
       // Jot without leaving whatever screen you are on.
@@ -258,8 +258,21 @@ const kv = (k, v) => el("div", { class: "kv" }, el("span", { class: "k", text: k
 
 function vitalsCard(c, s) {
   const critList = (c.state.crits || []).filter((x) => !x.healed);
+  const fate = Derived.fate(c);
+  const name = c.identity.heroName || "Your hero";
+  const fateNote = fate === "dead" ? el("div", { class: "fate" },
+    el("p", { class: "bad", text: `${name} has died. Their story is over.` }),
+    el("div", { class: "row-actions" },
+      el("a", { class: "btn primary", href: "#/heroes" }, "Play another hero"),
+      el("button", { class: "btn ghost", onclick: () => {
+        Store.snapshot(`Bring ${name} back`);
+        Store.updateCharacter((ch) => { ch.state.dead = false; ch.state.dying = { active: false }; ch.state.crits = (ch.state.crits || []).filter((x) => x.roll < 12); ch.state.health = Math.max(1, ch.state.health); ch.state.broken = false; }, { id: c.id });
+        showToast(`${name} is back, with 1 Health.`, { variant: "good", action: { label: "Undo", onClick: () => { Store.undo(); } } });
+      } }, "Bring them back")),
+    el("p", { class: "muted small", text: "Bring them back if this was a mistake, or if your story has a way (the IMMORTALITY power, for one)." }))
+    : fate === "dying" ? el("p", { class: "bad", text: `${name} is dying. There is one try to save them: press Try to save them.` }) : null;
   return el("section", { class: "card" },
-    el("h3", { text: "Vitals" }),
+    el("h3", { text: "Vitals" }), fateNote,
     helpPanel(["Health is physical punishment, Resolve is mental strain. At 0 Health you are broken and roll a critical injury; at 0 Resolve you are stressed out and cannot push rolls.", "Take damage routes through the dice engine so armor, critical injuries and the dying procedure fire correctly — prefer it over editing the number directly.", "Rest & recover applies the book's recovery table: Health returns after an action scene, Resolve in a social scene."]),
     el("div", { class: "vitals" },
       vitalStepper("Health", c.state.health, s.maxHealth, "health"),
@@ -267,14 +280,14 @@ function vitalsCard(c, s) {
     el("div", { class: "row-actions" },
       el("button", { class: "btn danger", onclick: () => promptDamage() }, "Take damage"),
       el("button", { class: "btn", onclick: () => promptStress() }, "Take stress"),
-      c.state.broken ? el("button", { class: "btn primary", onclick: () => doRally(c) }, "Rally") : null,
-      c.state.dying?.active ? el("button", { class: "btn danger", onclick: () => doStabilise(c) }, "Stabilise") : null,
+      c.state.broken && !fate ? el("button", { class: "btn primary", onclick: () => doRally(c) }, "Rally") : null,
+      c.state.dying?.active ? el("button", { class: "btn danger", onclick: () => doStabilise(c) }, "Try to save them (stabilise)") : null,
       // Ch.9: stressed out in solo play, you may rally "aided" by a memory — that roll lives on the Solo screen.
       Settings.soloMode() && c.state.resolve <= 0 ? el("a", { class: "btn", href: "#/solo" }, "Rally on a memory — Solo screen") : null,
       el("button", { class: "btn ghost", onclick: () => openRecovery(c) }, "Rest & recover")),
     critList.length ? el("div", { class: "crits" }, el("h4", { text: "Critical injuries" }),
       ...critList.map((x) => el("div", { class: "crit-row" },
-        el("span", { text: `${x.name} — heals in ${x.healing}` }),
+        el("span", { text: x.healing && x.healing !== "—" ? `${x.name} Lasts ${String(x.healing).toLowerCase()} of story time, then press Healed.` : x.name }),
         el("button", { class: "btn tiny ghost", onclick: () => {
           Store.updateCharacter((ch) => { const t = ch.state.crits.find((y) => y.id === x.id); if (t) t.healed = true; });
           showToast(`${x.name} healed.`);
@@ -336,15 +349,40 @@ function doRally(c) {
   }, { id: c.id });
 }
 
-function doStabilise(c) {
+/**
+ * The one try to save a dying hero (Ch.4: medical gear and a REASON roll, once). In solo play nobody
+ * else decides what a failure means, so the hero dies; with a GM it stays the GM's call.
+ */
+export function doStabilise(c) {
+  let res = null;
+  // The try was made and its result never settled (the app was closed for a long time): it stands.
+  if (Settings.soloMode() && c.state.dying?.active && c.state.dying.stabiliseAttempted) { settleSaving({ sixes: 0 }, { id: c.id }); return; }
+  Store.updateCharacter((ch) => { res = Roller.stabilise(ch, ch, { gearBonus: Roller.medicalGear(ch) }); }, { id: c.id });
+  if (!res.ok) { showToast(res.reason, { variant: "warn" }); return; }
+  showRollResult(Store.getCharacter(c.id), res.roll, { after: { name: "stabilise", id: c.id } });
+}
+function settleSaving(r, { id }) {
+  const saved = r.sixes > 0;
+  const solo = Settings.soloMode();
+  const name = Store.getCharacter(id)?.identity.heroName || "Your hero";
   Store.updateCharacter((ch) => {
-    const res = Roller.stabilise(ch, ch);
-    if (!res.ok) { showToast(res.reason, { variant: "warn" }); return; }
-    setTimeout(() => {
-      showRollResult(ch, res.roll);
-      showToast(res.success ? "Stabilised." : "The attempt failed — and only one attempt is allowed.", { variant: res.success ? "good" : "danger", timeout: 6000 });
-    }, 0);
-  }, { id: c.id });
+    // A second try at the roll (a push) can still save them.
+    if (saved) ch.state.dying = { ...ch.state.dying, active: false, stabilised: true };
+    else if (solo) { ch.state.dead = true; ch.state.dying = { ...ch.state.dying, active: false }; }
+  }, { id });
+  const text = saved ? `${name} is saved. They live.` : solo ? `Nobody could save ${name}. They die.` : `The try to save ${name} failed, and there is only one.`;
+  Journal.record({ kind: "state", characterId: id, text, detail: { tag: saved ? "saved" : "died" } });
+  showToast(text, { variant: saved ? "good" : "danger", timeout: 6000 });
+}
+whenRolled("stabilise", settleSaving);
+
+/** Rest does nothing for the dead or the dying; say what does. Returns whether this hero can rest. */
+export function canRest(c) {
+  const fate = c ? Derived.fate(c) : null;
+  if (!fate) return true;
+  const name = c.identity.heroName || "Your hero";
+  showToast(fate === "dead" ? `${name} has died. Rest cannot bring them back.` : `${name} is dying. Try to save them first.`, { variant: "danger", timeout: 6000 });
+  return false;
 }
 
 function toggleAltForm(f) {
@@ -567,7 +605,7 @@ export function showAttackResult(c, r, { huge = false, defence = null } = {}) {
     const manual = Settings.manualDice() ? await askManualFaces() : null;
     const res = Roller.pushRoll(c, r, manual);
     if (!res.ok) { showToast(res.reason, { variant: "warn" }); return; }
-    if (res.stress) spendStress(c, res.stress, "pushing the attack");
+    await chargePush(c, res.stress, "pushing the attack");
     close();
     // The push re-rolls the attack; the declared defence stands and is re-resolved against it.
     const again = defence
@@ -666,7 +704,7 @@ function conditionsCard(c) {
     if (cond.key === "broken" || cond.key === "stressedOut") continue;
     const on = !!c.state.conditions[cond.key];
     grid.append(el("button", { class: `chip selectable cond-chip ${on ? "selected warn" : ""}`, title: cond.desc, onclick: () => {
-      Store.updateCharacter((ch) => { ch.state.conditions[cond.key] = !on; });
+      Store.updateCharacter((ch) => { ch.state.conditions[cond.key] = !on; if (on && cond.key === "afflicted") ch.state.conditions.afflictedPotent = false; });
       showToast(on ? `${cond.name} cleared.` : `${cond.name}: ${cond.desc}`, { timeout: 5000 });
     } }, iconFor(cond.key) ? icon(iconFor(cond.key), { size: 16 }) : null, cond.name));
   }
@@ -875,6 +913,7 @@ function notesCard(c) {
 /* ---------------------------------------------------------------- rest & recovery */
 
 export function openRecovery(c) {
+  if (!canRest(c)) return null;
   const s = Derived.summary(c);
   const body = el("div", {},
     el("p", { class: "muted", text: "Health returns after an action scene; Resolve returns in a social scene." }),
@@ -982,19 +1021,19 @@ export function openKarma(c) {
           Settings.soloMode() ? "Go to the Solo screen →" : "Go to the session controls →")),
       el("h4", { class: "section", text: "Spend karma" }),
       el("div", { class: "chiprow column" },
-        spendButton("Attribute step (up to rank max)", D.KARMA.costs.attributeStep, "attribute"),
-        spendButton("Attribute step above rank max", D.KARMA.costs.attributeStepAboveRank, "attribute"),
-        spendButton("Power level", D.KARMA.costs.powerLevel, "power"),
-        spendButton("Power boost", D.KARMA.costs.powerBoost, "boost"),
-        spendButton("New power (needs an in-game explanation)", D.KARMA.costs.newPower, "power"),
-        spendButton("New talent", D.KARMA.costs.talent, "talent"),
+        spendButton(`One more point in an attribute, up to ${R.findRank(ch.identity.rank)?.attrMax || "your rank's limit"}`, D.KARMA.costs.attributeStep, "attribute"),
+        spendButton(`One more point in an attribute already at ${R.findRank(ch.identity.rank)?.attrMax || "your rank's limit"} or more`, D.KARMA.costs.attributeStepAboveRank, "attribute"),
+        spendButton("Make a power stronger (its next level)", D.KARMA.costs.powerLevel, "power"),
+        spendButton("Add an extra to a power (a boost)", D.KARMA.costs.powerBoost, "boost"),
+        spendButton("A new power (say how your hero got it)", D.KARMA.costs.newPower, "power"),
+        spendButton("A new talent", D.KARMA.costs.talent, "talent"),
         spendButton("Remove a drawback", D.KARMA.costs.removeDrawback, "drawback")),
       el("h4", { class: "section", text: "Team base" }),
       Store.getTeam()
         ? el("div", { class: "chiprow column" }, el("button", { class: "chip wide", onclick: () => buyBaseUpgrade(draw) },
           `Base upgrade — ${D.KARMA.costs.baseUpgrade} karma (${D.KARMA.costs.baseUpgradeNoPrereq} without a prerequisite)`))
         : el("p", { class: "muted small" }, "No team yet. Create one on ", el("a", { href: "#/heroes" }, "Heroes & team"), " to buy base upgrades."),
-      el("p", { class: "muted small", text: `Training discount applied: ${Math.round(Store.trainingDiscount() * 100)}%` }),
+      Store.trainingDiscount() ? el("p", { class: "muted small", text: `Training at your base makes these ${Math.round(Store.trainingDiscount() * 100)}% cheaper.` }) : "",
       el("h4", { class: "section", text: "Advancement log" }),
       el("ul", { class: "muted small" }, ...(ch.advancementLog || []).slice(-10).reverse().map((a) => el("li", { text: `${new Date(a.at).toLocaleDateString()} — ${a.label} (${a.cost} karma)` }))),
       el("p", { class: "cite" }, el("a", { href: "#/rules/karma", class: "rules-link" }, "Rules: Karma")));
@@ -1003,7 +1042,8 @@ export function openKarma(c) {
   function spendButton(label, cost, kind) {
     const trained = Store.trainingDiscount() > 0;
     const final = Store.discountedCost(cost, { personal: true, trained });
-    return el("button", { class: "chip wide", onclick: async () => {
+    const short = final - Store.activeCharacter().state.karma;
+    return el("button", { class: `chip wide ${short > 0 ? "muted" : ""}`, onclick: async () => {
       // Same gate as the spend itself, asked before the player names what they would buy.
       const pre = Store.karmaSpend(structuredClone(Store.activeCharacter()), { kind, label, cost: final });
       if (!pre.ok) { showToast(pre.reason, { variant: "warn" }); return; }
@@ -1016,7 +1056,7 @@ export function openKarma(c) {
       });
       if (msg) showToast(msg, { variant: "warn" });
       else { showToast(`${final} karma spent.`, { variant: "good" }); draw(); }
-    } }, `${label} — ${final} karma`);
+    } }, `${label} — ${final} karma${short > 0 ? ` (${short} more needed)` : " (you can afford this)"}`);
   }
 
   draw();

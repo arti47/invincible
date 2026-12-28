@@ -118,7 +118,7 @@ module.exports = {
     { id: "block-no-cancel", rule: "opposed", file: "src/roller.js", find: "remainingSixes: Math.max(0, attackRoll.sixes - blockRoll.sixes),", replace: "remainingSixes: attackRoll.sixes," },
     { id: "rest-heals-extra", rule: "recovery", file: "src/combat.js", find: "ch.state.health = Math.min(Derived.maxHealth(ch), ch.state.health + heal);", replace: "ch.state.health = Math.min(Derived.maxHealth(ch), ch.state.health + heal + 1);" },
     { id: "karma-ignores-bad", rule: "karma-net", file: "src/combat.js", find: "ch.state.karma = Math.max(D.KARMA.floor, ch.state.karma + gained - lost);", replace: "ch.state.karma = Math.max(D.KARMA.floor, ch.state.karma + gained);" },
-    { id: "armor-ignored", rule: "damage-armor", file: "src/combat.js", find: "const after = Math.max(0, amount - (target.armor || 0));", replace: "const after = Math.max(0, amount);" },
+    { id: "armor-ignored", rule: "damage-armor", file: "src/combat.js", find: "const after = Math.max(0, amount - armor);", replace: "const after = Math.max(0, amount);" },
   ],
 
   screenMap: { "dialog-close": { css: "[data-bot=dialog-close]" }, "rank-card": { css: ".rank-card" }, "sheet-tab": { css: "#screen [role=tab]" } },

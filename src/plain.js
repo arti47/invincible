@@ -63,6 +63,20 @@ const MOMENTS = {
     ideas: ["It smashes a wall instead.", "They were ready for it.", "Too slow, this time."] },
   hold: { kicker: "Waiting", q: "What is everyone waiting for?",
     ideas: ["The right moment.", "A sign of weakness.", "Somebody to blink."] },
+  free: { kicker: "Free!", q: "Out of it at last. What does that look like?",
+    ideas: ["One big heave, and it gives.", "Slips out when nobody is looking.", "Shouts, and pushes with everything left."] },
+  held: { kicker: "Still stuck", q: "It did not work. What does your hero see?",
+    ideas: ["No room to move.", "They are laughing.", "Help is on the way, but slowly."] },
+  burning: { kicker: "Fire", q: "There is fire. Where does it spread?",
+    ideas: ["Up the curtains.", "Along the spilled fuel.", "Not far. The ground is wet."] },
+  wrecked: { kicker: "Crash!", q: "Something big just broke. What was it?",
+    ideas: ["A wall, and half of the next one.", "A row of parked cars.", "The floor under everyone's feet."] },
+  foeRoll: { kicker: "Their move", q: "They are attacking. What does your hero see coming?",
+    ideas: ["A fist the size of a door.", "The glint of something sharp.", "Too much, too fast."] },
+  saved: { kicker: "Alive", q: "Your hero lives. Who saved them, and how?",
+    ideas: ["A stranger with steady hands.", "A friend who would not give up.", "Pure stubbornness."] },
+  died: { kicker: "The end", q: "How will people remember them?",
+    ideas: ["A mural on the corner, always with fresh flowers.", "The people they saved tell the story.", "Someone else picks up the mask."] },
   fightWon: { kicker: "The fight is over", q: "The fight is over. What does your hero do now?",
     ideas: ["Checks that everyone is safe.", "Asks them one question.", "Listens. It is not finished yet."] },
   fightLost: { kicker: "Back on your feet", q: "Your hero wakes up. Where are they, and who is there?",
@@ -84,7 +98,7 @@ const MOMENTS = {
 export const momentFor = (tag) => MOMENTS[tag] || MOMENTS.any;
 
 /** Short lines to tap. `onPick(text)` gets the line; with none, it is written into the story. */
-export function ideaChips(tag, { onPick = null, lead = "Need an idea? Tap one:" } = {}) {
+export function ideaChips(tag, { onPick = null, lead = "Need an idea? Tap one and it goes into your story:" } = {}) {
   const m = momentFor(tag);
   const row = el("div", { class: "idea-chips" });
   for (const text of m.ideas) {
