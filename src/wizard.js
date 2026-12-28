@@ -1,6 +1,6 @@
 // wizard.js — character creation (14 steps, Ch.2), the team wizard (Ch.7) and pregen instantiation.
 
-import { el, clear, d3, d6, d66, clamp, uid, deepClone, pickOne } from "./core.js";
+import { el, clear, d3, d6, d66, clamp, uid, deepClone, pickOne, putItem, STORAGE_PREFIX } from "./core.js";
 import { modal, showToast, confirmModal, chooseModal, promptModal, announce, selectField } from "./ui.js";
 import * as R from "./rules.js";
 import { D } from "./rules.js";
@@ -21,12 +21,36 @@ let draft = null;
 let step = 0;
 let host = null;
 
+/** A half-made hero is kept on the device: a reload, a wrong tap or the Back button loses nothing. */
+const DRAFT_KEY = `${STORAGE_PREFIX}wizard`;
+let untouched = "";
+function keepDraft() {
+  if (!draft) return;
+  const now = JSON.stringify(draft);
+  if (step > 0 || now !== untouched) putItem(DRAFT_KEY, JSON.stringify({ draft, step }));
+}
+function savedDraft() {
+  try { const s = JSON.parse(localStorage.getItem(DRAFT_KEY)); return s?.draft?.attributes ? s : null; } catch { return null; }
+}
+let carriedOn = false;
+
 export function startWizard(mount, { fromPregen = null } = {}) {
   host = mount;
+  const saved = fromPregen ? null : savedDraft();
+  carriedOn = !!saved;
+  if (saved) { draft = saved.draft; step = clamp(saved.step || 0, 0, STEPS.length - 1); render(); return; }
   draft = fromPregen ? pregenToCharacter(fromPregen) : blankCharacter();
   if (!fromPregen) draft.identity.solo = Settings.soloMode();   // Crisis Mode heroes build with the Ch.9 allowance
   step = fromPregen ? STEPS.length - 1 : 0;
+  untouched = JSON.stringify(draft);
   render();
+}
+
+function startOver() {
+  const kept = localStorage.getItem(DRAFT_KEY);
+  localStorage.removeItem(DRAFT_KEY);
+  startWizard(host);
+  showToast("A new, empty hero.", { timeout: 7000, action: { label: "Undo", onClick: () => { if (kept) putItem(DRAFT_KEY, kept); startWizard(host); } } });
 }
 
 export function isActive() { return !!draft; }
@@ -34,9 +58,13 @@ export function isActive() { return !!draft; }
 function render() {
   if (!host) return;
   clear(host);
+  keepDraft();
   const budget = creationBudget(draft);
   host.append(
-    el("div", { class: "wizard" },
+    el("div", { class: "wizard", oninput: keepDraft, onchange: keepDraft },
+      carriedOn ? el("div", { class: "card tight wizard-resumed" },
+        el("p", { class: "small", text: "This is the hero you started earlier, just as you left it." }),
+        el("button", { class: "btn tiny ghost", onclick: startOver }, "Start over")) : null,
       // Each step opens on a full-bleed "origin" panel: the step number lettered big over the city.
       el("div", { class: "origin-panel" },
         el("span", { class: "origin-art", "aria-hidden": "true" }, skyline()),
@@ -48,14 +76,15 @@ function render() {
         ...STEPS.map((s, i) => el("button", {
           class: `wizard-step ${i === step ? "current" : ""} ${i < step ? "done" : ""}`,
           role: "listitem", "aria-current": i === step ? "step" : null,
-          onclick: () => { step = i; render(); },
+          onclick: () => { step = i; carriedOn = false; render(); },
         }, `${i + 1}. ${s}`))),
       el("div", { class: "wizard-body" }, renderStep(budget)),
       el("div", { class: "wizard-nav" },
         el("button", { class: "btn ghost", disabled: step === 0, onclick: () => { step = Math.max(0, step - 1); render(); } }, "Back"),
         el("span", { class: "budget", text: `${budget.remaining} attribute point${budget.remaining === 1 ? "" : "s"} left · ${budget.powerDelta > 0 ? `${budget.powerSlots} power slots, ${budget.powerDelta} of them paid with points` : `${budget.powerSlots}/${budget.rank.powers} power slots`}` }),
         step < STEPS.length - 1
-          ? el("button", { class: "btn primary", onclick: () => { step = Math.min(STEPS.length - 1, step + 1); render(); } }, "Next")
+          // On the first screen "Build one for me" is the bright one: one next step at a time.
+          ? el("button", { class: step === 0 && !carriedOn ? "btn" : "btn primary", onclick: () => { step = Math.min(STEPS.length - 1, step + 1); carriedOn = false; render(); } }, "Next")
           : el("button", { class: "btn primary", "data-bot": "wizard-create", onclick: finish }, "Create hero"))));
 }
 
@@ -177,7 +206,7 @@ function stepRank() {
   const wrap = el("div", {});
   wrap.append(el("div", { class: "card tight quick-build" },
     el("h4", { text: "Never played this before?" }),
-    el("p", { class: "muted small", text: "There are nine steps and a lot of lists. You do not have to read any of them — the app can roll a complete, legal hero from the book's own tables and let you change whatever you like afterwards." }),
+    el("p", { class: "muted small", text: "There are nine steps and a lot of lists. You do not have to read any of them — the app can roll a complete, legal hero from the book's own tables and let you change whatever you like afterwards. It becomes a new hero next to the ones you have." }),
     el("div", { class: "row-actions" },
       el("button", { class: "btn primary", "data-bot": "wizard-quick", onclick: () => quickBuild() }, "Build one for me"))));
   wrap.append(el("p", { class: "lede", text: "Your rank sets your attribute points, your maximum score, how many powers you start with and your Reputation. Global Guardian is the default, and the right choice if you are unsure." }));
@@ -438,7 +467,7 @@ function stepSources() {
     wrap.append(el("h4", { class: "section", text: `${arche.name} suggestions` }));
     const row = el("div", { class: "chiprow" });
     arche.sources.forEach((s) => row.append(el("button", { class: `chip selectable ${current.includes(s) ? "selected" : ""}`, onclick: () => toggleSource(s) }, s)));
-    row.append(el("button", { class: "chip", onclick: () => { toggleSource(arche.sources[d3() - 1]); } }, "Pick for me (roll D3)"));
+    row.append(el("button", { class: "chip", onclick: () => { toggleSource(arche.sources[d3() - 1]); } }, "Pick for me"));
     wrap.append(row);
   }
 
@@ -616,7 +645,7 @@ function stepOccupation() {
     wrap.append(el("h4", { class: "section", text: `${arche.name} suggestions (D3)` }));
     const row = el("div", { class: "chiprow" });
     suggested.forEach((o) => row.append(el("button", { class: `chip selectable ${draft.identity.occupation === o ? "selected" : ""}`, onclick: () => selectOccupation(o) }, o)));
-    row.append(el("button", { class: "chip", onclick: () => selectOccupation(suggested[d3() - 1]) }, "Pick for me (roll D3)"));
+    row.append(el("button", { class: "chip", onclick: () => selectOccupation(suggested[d3() - 1]) }, "Pick for me"));
     wrap.append(row);
   }
   wrap.append(selectField("Occupation",
@@ -638,7 +667,7 @@ function stepOccupation() {
       const has = (draft.identity.keyRelationships || []).some((k) => k.text === rel);
       row.append(el("button", { class: `chip selectable ${has ? "selected" : ""}`, onclick: () => toggleRelationship(rel) }, rel.split(".")[0]));
     });
-    row.append(el("button", { class: "chip", onclick: () => toggleRelationship(occ.relationships[d3() - 1]) }, "Pick for me (roll D3)"));
+    row.append(el("button", { class: "chip", onclick: () => toggleRelationship(occ.relationships[d3() - 1]) }, "Pick for me"));
     wrap.append(row);
     wrap.append(el("div", { class: "hooks" }, el("strong", { text: "Social scene hooks: " }), el("span", { text: occ.hooks.join(" · ") })));
   }
@@ -684,11 +713,11 @@ function stepPersonality() {
 
     wrap.append(selectField("Drive (D3)", arche.drives.map((d) => ({ value: d, label: d })),
       draft.identity.drive, (v) => { draft.identity.drive = v; render(); }, { placeholder: "Choose a drive…" }));
-    wrap.append(el("button", { class: "btn ghost", onclick: () => { draft.identity.drive = arche.drives[d3() - 1]; render(); } }, "Pick for me (roll D3)"));
+    wrap.append(el("button", { class: "btn ghost", onclick: () => { draft.identity.drive = arche.drives[d3() - 1]; render(); } }, "Pick for me"));
 
     wrap.append(selectField("Flaw (D3)", arche.flaws.map((f) => ({ value: f, label: f })),
       draft.identity.flaw, (v) => { draft.identity.flaw = v; render(); }, { placeholder: "Choose a flaw…" }));
-    wrap.append(el("button", { class: "btn ghost", onclick: () => { draft.identity.flaw = arche.flaws[d3() - 1]; render(); } }, "Pick for me (roll D3)"));
+    wrap.append(el("button", { class: "btn ghost", onclick: () => { draft.identity.flaw = arche.flaws[d3() - 1]; render(); } }, "Pick for me"));
   }
 
   wrap.append(el("h4", { class: "section", text: "Or write your own" }));
@@ -728,7 +757,7 @@ function stepFinish() {
     wrap.append(selectField(`Ideas for a hero name (${arche.name})`,
       arche.names.map((n) => ({ value: n, label: n })), draft.identity.heroName,
       (v) => { draft.identity.heroName = v; render(); }, { placeholder: "Choose a suggested name…" }));
-    wrap.append(el("button", { class: "btn ghost", onclick: () => { draft.identity.heroName = arche.names[d3() - 1]; render(); } }, "Pick for me (roll D3)"));
+    wrap.append(el("button", { class: "btn ghost", onclick: () => { draft.identity.heroName = arche.names[d3() - 1]; render(); } }, "Pick for me"));
   }
   wrap.append(field("Appearance", draft.identity.appearance, (v) => { draft.identity.appearance = v; }, true));
   wrap.append(el("label", { class: "check" },
@@ -783,6 +812,7 @@ async function finish() {
   const saved = Store.saveCharacter(c);
   Store.setActiveCharacter(saved.id);
   draft = null;
+  localStorage.removeItem(DRAFT_KEY);
   announce(`${saved.identity.heroName || "Your hero"} created.`);
   showToast(`${saved.identity.heroName || "Hero"} created.`, { variant: "good", timeout: 7000, action: playAction() });
   location.hash = "#/sheet";

@@ -72,6 +72,18 @@ async function broken(u) {
     break;
   }
 }
+/** One blow that leaves an injury the book calls dying (10 or 11) or dead (12+). */
+async function deathBlow(u, die) {
+  await foeTurn(u);
+  await u.eval(() => { const k = "invincible:combat", c = JSON.parse(localStorage.getItem(k)); const h = c.combatants.find((x) => x.side === "hero"); c.combatants.find((x) => x.side !== "hero").slugfest = h.health + (h.armor || 0) + 4; localStorage.setItem(k, JSON.stringify(c)); });
+  await go(u, "home"); await go(u, "story");
+  await press(u, "Let the app play"); await faces(u, [6, ...Array(11).fill(3)]); await press(u, "No defence"); await faces(u, [die]); await press(u, "Lose ");
+}
+/** A second hero, picked on the Heroes page. */
+async function second(u) {
+  await u.eval(async () => { const S = await import("/src/store.js"), W = await import("/src/wizard.js"); const n = W.quickHero(); S.setActiveCharacter(n.id); });
+  await go(u, "home"); await go(u, "story");
+}
 const resolveAsk = async (u) => { await playing(u); await press(u, "The danger is dealt with"); };
 const resolved = async (u) => { await resolveAsk(u); await press(u, "Close the crisis"); };
 const socialDone = async (u) => { await resolved(u); await steps(u, "Play a quiet scene", "A brief scene", "Done"); };
@@ -196,6 +208,16 @@ const understand = {
     S("Settings", (u) => go(u, "settings"), "Switches; nothing has to change. The wipe buttons delete things."),
     S("Make a hero", (u) => go(u, "create"), "Press Build one for me to get a finished hero, or fill in nine steps."),
     S("Make a hero: last step", async (u) => { await go(u, "create"); await steps(u, "Build one for me", "Roll me a hero"); }, "Change the name if wanted, then press Create hero."),
+    /* ---- what the 36 fixes added or reworded (v104) */
+    S("Fight: badly hurt", (u) => deathBlow(u, 6), "The hero is dying. The only thing to do is press Try to save: one roll, one try, one 6 saves them.", { ask: "What happens if you press the big card? How many tries do you get?" }),
+    S("Fight: badly hurt, saved", async (u) => { await deathBlow(u, 6); await faces(u, [6, 3, 2, 4, 5, 3, 2]); await press(u, "Try to save"); await press(u, "Done", { optional: true }); }, "The hero lives but is still out cold. The fight is lost; carry on with the story."),
+    S("The hero dies", async (u) => { await deathBlow(u, 6); await faces(u, all(3)); await press(u, "Try to save"); await press(u, "Done", { optional: true }); }, "The hero died. Press Say goodbye to end this issue; everything written is kept.", { ask: "Can this hero still be played?" }),
+    S("After the hero dies", async (u) => { await deathBlow(u, 6); await faces(u, all(3)); await press(u, "Try to save"); await press(u, "Done", { optional: true }); await press(u, "Say goodbye"); }, "This hero's story is over. Press Play another hero to choose or make the next one."),
+    S("Another hero's fight", async (u) => { await heroTurn(u); await second(u); }, "Someone else's fight is still going. Go back to that hero to finish it, or start fresh with this one."),
+    S("Another hero's crisis", async (u) => { await playing(u); await second(u); }, "The trouble belongs to another hero. Start fresh for new trouble, go back to that hero, or take it on."),
+    S("Fight: stuck", async (u) => { await heroTurn(u); await u.eval(() => { const C = "invincible:combat", c = JSON.parse(localStorage.getItem(C)); const h = c.combatants.find((x) => x.side === "hero"); h.conditions = { immobilised: true }; h.trap = { quick: true, penalty: 0 }; localStorage.setItem(C, JSON.stringify(c)); const H = "invincible:characters", l = JSON.parse(localStorage.getItem(H)); l.find((x) => x.id === h.refId).state.conditions = { immobilised: true }; localStorage.setItem(H, JSON.stringify(l)); }); await go(u, "home"); await go(u, "story"); }, "The hero is stuck and cannot attack. Press the card to break free first."),
+    S("Fight: which power", async (u) => { await heroTurn(u); await press(u, "Use a power"); }, "Pick a power. Each line says whether it uses the turn."),
+    S("Rules: chases", (u) => go(u, "rules/chases"), "The app does not run chases. The list says how to play one by hand."),
   ],
 };
 

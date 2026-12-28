@@ -172,4 +172,36 @@ tests — and conditions, extra effects and powers in a fight, where findings 12
 
 ## 6. Fixes made
 
-None yet.
+All 36, in version v104. Your two answers were followed: a hero's death goes **by the book**, and the
+rules page **says plainly** that the app does not run chases.
+
+Every fix that can be played is played by `tests/fixes.js`, on a phone-sized screen, by tapping the
+visible words. Each of those checks was also run against v103, to show that it fails without the fix.
+
+| # | What happens now |
+|---|---|
+| 1 | A result you have not answered comes back after the app closes: hits, misses and ordinary rolls, with the second try still on offer. |
+| 2, 6 | A backup holds the whole game: crisis, goal, danger clock and settings. Merge says what it brings. Deleting a hero and loading a backup can be undone. |
+| 3, 4 | A half-made hero and a half-written line are saved as you go. The line stays with the hero it was written for. |
+| 5 | A full phone says so in plain words and offers a backup. |
+| 7 | A dying hero gets the book's one try, as a card in the story. If it fails, or the injury says dead, the story ends there and another hero steps up. |
+| 8, 9 | A fight or a crisis belongs to the hero who started it. Another hero is offered the choice to go back to it or to start fresh, and cannot collect the first one's karma. Each hero writes in their own journal session. |
+| 10, 11 | One danger clock everywhere. Going home clears the old place and the old answer, and asks if your allies stay. |
+| 12–20 | The fight follows the rules text in the app: STUN and AFFLICTION do no damage and can be stopped by armor or shaken off; injuries, afflictions, fire, shields, wrecked zones and Resolve costs all count; every extra effect does what it says; a trapped fighter can break free. |
+| 21, 24, 27 | Cancel and Back change nothing. A quick double tap no longer answers the next question. |
+| 22, 23 | Each enemy says how hard it looks for your hero, and "Pick for me" picks a fair one. Shooting is offered only with something to shoot. |
+| 25, 26, 32 | An enemy's roll reads as the enemy's. Damage given on the fight board is in the journal. One minion is "1 minion". |
+| 28, 29, 34 | Reworded: injuries, karma, the clocks, the extra effects, closing a crisis, ending a fight. |
+| 30 | The chase rule says the app does not run chases, and how to play one by hand. |
+| 31, 33 | The clipping's label can be read in the dark. One bright button at a time. |
+| 35 | Undo is still there after closing the app: in the story's menu and on Home. |
+| 36 | The server rules now let a player join with a code. The app and README say that fights and dice stay on each phone. This was **not tested** against a real server: online play is off. |
+
+Found on the way and fixed: a link to a rule opened the rules page at the top, not at the rule; and
+a stuck hero could still punch or shoot by using a power, which the rules text does not allow.
+
+Two new beginners read the 42 changed screens; four more read the ones reworded after that. In the
+last reading of each screen nobody needed help, and the lowest sureness was 74%.
+
+Three questions were settled from words the app already had: an injury stays until you press
+*Healed*; armor counts against fire; a power used in a fight costs the action printed on it.

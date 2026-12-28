@@ -19,6 +19,7 @@ import { ADVERSARY_NOTE } from "../data-monsters.js";
 import { PREGEN_NOTE } from "../data-pregens.js";
 import * as Sync from "./sync.js";
 import * as Journal from "./journal.js";
+import { undoButton, undoLast } from "./undo.js";
 
 /* ---------------------------------------------------------------- home */
 
@@ -70,7 +71,7 @@ export function renderHome(mount) {
       el("button", { class: "btn primary big title-play", "data-action": "first-issue", "data-bot": "play-first-issue", onclick: () => firstIssue() }, icon("play", { size: 26 }), " Play"),
       el("div", { class: "title-links" },
         el("a", { class: "btn ghost", href: "#/create" }, "Build my own hero"),
-        el("button", { class: "btn ghost", onclick: () => openPregens() }, "Play a published hero"),
+        el("button", { class: "btn ghost", onclick: () => openPregens() }, "Play a hero from the comic"),
         el("a", { class: "btn ghost", href: "#/learn" }, "Learn the rules first"))));
     return;
   }
@@ -87,7 +88,7 @@ export function renderHome(mount) {
 
   mount.append(el("nav", { class: "title-links span", "aria-label": "Elsewhere" },
     el("a", { class: "btn ghost", href: "#/heroes" }, icon("hero", { size: 18 }), " Heroes & team"),
-    el("a", { class: "btn ghost", href: "#/journal" }, icon("journal", { size: 18 }), " Journal")));
+    el("a", { class: "btn ghost", href: "#/journal" }, icon("journal", { size: 18 }), " Journal"), undoButton()));
 }
 
 /**
@@ -129,8 +130,11 @@ export function renderHeroes(mount) {
             el("strong", { text: ch.identity.heroName || ch.identity.realName || "Unnamed" }),
             el("span", { class: "muted small", text: `${R.findRank(ch.identity.rank)?.name} · H ${ch.state.health}/${s.maxHealth} · R ${ch.state.resolve}/${s.maxResolve} · Karma ${ch.state.karma}` }))),
         el("button", { class: "btn tiny danger", "aria-label": `Delete ${ch.identity.heroName || "this hero"}`, onclick: async () => {
-          if (await confirmModal(`Delete ${ch.identity.heroName || "this hero"}? This cannot be undone.`, { title: "Delete hero", variant: "danger", confirmLabel: "Delete" })) {
+          if (await confirmModal(`Delete ${ch.identity.heroName || "this hero"}? What you wrote about them stays in the journal. You can undo this straight after.`, { title: "Delete hero", variant: "danger", confirmLabel: "Delete" })) {
+            const name = ch.identity.heroName || "The hero";
+            Store.snapshot(`Delete ${name}`);
             Store.deleteCharacter(ch.id); renderHeroes(mount);
+            showToast(`${name} is deleted.`, { timeout: 8000, action: { label: "Undo", onClick: undoLast } });
           }
         } }, "Delete")));
     }
@@ -138,7 +142,7 @@ export function renderHeroes(mount) {
   }
   roster.append(el("div", { class: "row-actions" },
     el("a", { class: `btn ${chars.length ? "" : "primary"}`, href: "#/create" }, c ? "Create another hero" : "Create your hero"),
-    el("button", { class: "btn", onclick: () => openPregens() }, "Play a published hero"),
+    el("button", { class: "btn", onclick: () => openPregens() }, "Play a hero from the comic"),
     el("button", { class: "btn ghost", onclick: () => openTeamWizard(() => renderHeroes(mount)) }, team ? "Edit team" : "Create a team")));
   mount.append(roster);
 
@@ -185,7 +189,7 @@ async function openPregens() {
 /** Where each rule is played in the app. Gated screens are only offered while they exist. */
 const RULE_TOOL_MAP = {
   initiative: "combat", actions: "combat", slugfest: "combat", shooting: "combat", wrecking: "combat",
-  minions: "combat", huge: "combat", chases: "combat", banter: "combat", challenges: "combat", stunts: "combat",
+  minions: "combat", huge: "combat", banter: "combat", challenges: "combat", stunts: "combat",
   damage: "sheet", death: "sheet", crits: "sheet", recovery: "sheet", powers: "sheet", resources: "sheet",
   karma: "sheet", reputation: "sheet", resolution: "sheet", push: "sheet", help: "sheet", opposed: "combat",
   lifecycle: "home",
@@ -224,13 +228,23 @@ export function renderRules(mount, anchor) {
     for (const e of entries) {
       results.append(el("details", { class: "rule-entry", id: `rule-${e.id}`, open: anchor === e.id },
         el("summary", {}, el("strong", { text: e.title }), el("span", { class: "muted small", text: ` ${e.chapter}` })),
+        // The one rule here the app does not run: say so, and say how to play it with what there is.
+        e.id === "chases" ? el("div", { class: "app-note" },
+          el("p", {}, el("strong", { text: "The app does not run chases yet. " }), "To play one by hand:"),
+          el("ol", {},
+            el("li", { text: "Write down how far apart you are, in zones. Two or three is a good start." }),
+            el("li", { text: "Each round, press the round yellow dice button and roll AGILITY for your hero." }),
+            el("li", {}, "Roll real dice for the other side, as many as its AGILITY. An ordinary person has 2; for anyone else, look in the ", el("a", { href: "#/compendium", class: "rules-link" }, "Compendium"), "."),
+            el("li", { text: "Whoever has more 6s wins the round. Move the distance by one zone for each 6 they have over the other side: closer if the chaser won, further if not." }),
+            el("li", { text: "On a tie, nothing changes. At zero they are caught. At about five they get away." }))) : null,
         el("p", { text: e.body }),
         // Reading a rule should be one tap from the screen that runs it.
         ruleTool(e.id) ? el("p", { class: "cite" }, el("a", { class: "rules-link tool-link", href: ruleTool(e.id)[0] }, `${ruleTool(e.id)[1]} →`)) : null));
     }
     if (anchor) {
       const node = results.querySelector(`#rule-${CSS.escape(anchor)}`);
-      if (node) node.scrollIntoView({ block: "center" });
+      // The page is still being put together here: scroll once it stands, or it opens at the top.
+      if (node) requestAnimationFrame(() => node.scrollIntoView({ block: "start" }));
     }
   };
   search.addEventListener("input", draw);
@@ -792,7 +806,7 @@ export function renderSettings(mount) {
   group("Backup", el("div", { class: "row-actions" },
     el("button", { class: "btn", onclick: exportJson }, "Export JSON"),
     el("button", { class: "btn", onclick: () => importJson(mount) }, "Import JSON"),
-    el("button", { class: "btn ghost", onclick: copyJson }, "Copy to clipboard")));
+    el("button", { class: "btn ghost", onclick: copyJson }, "Copy to clipboard"), undoButton()));
 
   group("Clear play data",
     el("p", { class: "muted small", text: "Clear the current mission removes the action scene, challenges, the solo crisis board and the dice rolls, and resets each hero's scene and session flags — your journal writing stays. Wipe everything also erases the whole journal. Heroes, the team, karma and advancement are always kept. Either can be undone once." }),
@@ -828,7 +842,7 @@ async function wipeMission(mount, journal) {
   renderSettings(mount);
 }
 
-function exportJson() {
+export function exportJson() {
   const data = Store.exportBackupString();
   const blob = new Blob([data], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -847,7 +861,9 @@ async function importJson(mount) {
   const input = el("input", { type: "file", accept: "application/json" });
   const area = el("textarea", { class: "input", rows: 6, placeholder: "…or paste the backup JSON here" });
   const m = modal({ title: "Import backup",
-    body: el("div", {}, el("p", { text: "Importing replaces the heroes on this device unless you choose merge." }), input, area),
+    body: el("div", {}, el("p", { text: "Pick the backup file, then choose how to bring it in. Either can be undone straight after." }),
+      el("p", {}, el("strong", { text: "Replace: " }), "everything here becomes what is in the backup: heroes, team, journal, crisis, fight and settings."),
+      el("p", {}, el("strong", { text: "Merge: " }), "only its heroes are added to yours. Your journal, crisis, fight, team and settings stay as they are."), input, area),
     actions: [
       { label: "Cancel", value: null, variant: "ghost" },
       { label: "Merge", value: "merge", variant: "" },
@@ -860,8 +876,9 @@ async function importJson(mount) {
   if (!text) { showToast("Nothing to import.", { variant: "warn" }); return; }
   try {
     const n = Store.importBackup(text, { merge: mode === "merge" });
-    showToast(`Imported ${n} hero(es).`, { variant: "good" });
-    renderSettings(mount);
+    showToast(mode === "merge" ? `${n === 1 ? "1 hero" : `${n} heroes`} added.` : "The backup is in place.", { variant: "good", timeout: 8000, action: { label: "Undo", onClick: undoLast } });
+    applyTheme();
+    document.dispatchEvent(new CustomEvent("nav-refresh"));
   } catch (e) {
     showToast(e.message || "Import failed.", { variant: "danger" });
   }

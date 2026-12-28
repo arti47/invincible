@@ -1,14 +1,14 @@
 // power-automation.js — "tap to use" resolution for powers and mechanically-loaded talents.
 // Deducts stress, rolls the right attribute, and reports the printed effect for the chosen level.
 
-import { el, clamp, dieEl } from "./core.js";
+import { el, clamp, dieEl, putItem, STORAGE_PREFIX } from "./core.js";
 import { modal, showToast, announce, chooseModal, sfx } from "./ui.js";
 import { ideaChips } from "./plain.js";
 import * as R from "./rules.js";
 import { D } from "./rules.js";
 import * as Derived from "./derived.js";
 import * as Roller from "./roller.js";
-import { updateCharacter } from "./store.js";
+import { updateCharacter, getCharacter } from "./store.js";
 import { Settings } from "./settings.js";
 
 /** Everything the engine knows how to do with a power entry at its current level. */
@@ -32,14 +32,18 @@ export function powerActions(character, entry) {
   if (def.roll && damage === undefined) {
     actions.push({ key: "roll", label: `Roll ${(def.rollAttr || R.powerAttribute(def)).toUpperCase()}`, attr: def.rollAttr || R.powerAttribute(def) });
   }
-  const armor = R.powerValue(def, "armor", level) ?? R.powerValue(def, "barrierArmor", level);
-  if (armor !== undefined) actions.push({ key: "armor", label: `Apply Armor ${armor}`, armor });
+  // PROTECTION is always on and already counted; only a shield has to be raised.
+  const armor = R.powerValue(def, "barrierArmor", level);
+  if (armor !== undefined) actions.push({ key: "armor", label: `Raise a shield (Armor ${armor})`, armor });
+  else if (def.condition && !def.attack && Roller.powerAttackKind(entry)) actions.push({ key: "attack", label: "Shooting attack (no damage: they may miss a turn)", attr: "agility", kind: "shooting", damage: 0 });
   const move = R.powerValue(def, "move", level);
   if (move) actions.push({ key: "move", label: `Move ${move[0]} zones (${move[1]} for 1 stress)`, move });
   const heal = def.healPerSix;
   if (heal) actions.push({ key: "heal", label: `Heal ${heal} Health per 6 (PRESENCE)`, attr: "presence", healPerSix: heal });
   if (def.copyBonus) actions.push({ key: "duplicate", label: `Create duplicates (copy bonus +${R.powerValue(def, "copyBonus", level)})`, cost: 1 });
   if (def.name === "QUICKNESS") actions.push({ key: "quickness", label: "Take 1 stress for an extra action", cost: 1 });
+  const always = R.powerValue(def, "armor", level);
+  if (always !== undefined && !actions.length) actions.push({ key: "describe", label: `Always on: Armor ${always} is already counted`, passive: true });
   if (!actions.length) actions.push({ key: "describe", label: "Use as printed (no roll needed)" });
 
   for (const b of def.boosts || []) {
@@ -84,7 +88,7 @@ function levelText(def, level) {
 }
 
 /** Open the resolution sheet for a power. Always returns a non-empty dialog (regression check). */
-export async function usePower(character, entry, { onResolved } = {}) {
+export async function usePower(character, entry, { onResolved, onAttack } = {}) {
   const def = R.findPower(entry.name);
   if (!def) { showToast(`No rules entry for "${entry.name}".`, { variant: "warn" }); return null; }
   const level = entry.level || 0;
@@ -105,6 +109,8 @@ export async function usePower(character, entry, { onResolved } = {}) {
 
   for (const a of actions) {
     list.append(el("button", { class: "choice", onclick: async () => {
+      // In a fight an attack goes at somebody on the board, not into thin air.
+      if (a.kind && onAttack) { m.close(); onAttack(entry); return; }
       const result = await resolveAction(character, entry, def, a);
       if (result) { m.close(); if (onResolved) onResolved(result); }
     } }, el("span", { class: "choice-label", text: a.label })));
@@ -116,8 +122,8 @@ async function resolveAction(character, entry, def, action) {
   const level = entry.level || 0;
 
   if (action.key === "describe") {
-    showToast(`${def.name}: used as printed — no roll needed.`);
-    return { kind: "describe" };
+    showToast(action.passive ? `${def.name} is always on. Nothing to do.` : `${def.name}: used as printed — no roll needed.`);
+    return { kind: "describe", passive: action.passive };
   }
 
   if (action.key === "armor") {
@@ -125,7 +131,7 @@ async function resolveAction(character, entry, def, action) {
       c.state.scene.barriers = c.state.scene.barriers || [];
       c.state.scene.barriers.push({ name: def.name, armor: action.armor, at: Date.now() });
     }, { id: character.id });
-    showToast(`${def.name}: Armor ${action.armor} active until it is breached or the scene ends.`);
+    showToast(`Shield up: Armor ${action.armor}, until something gets through it or the scene ends.`);
     return { kind: "armor", armor: action.armor };
   }
 
@@ -134,13 +140,14 @@ async function resolveAction(character, entry, def, action) {
       { label: `${action.move[0]} zones (free)`, value: 0 },
       { label: `${action.move[1]} zones (1 stress)`, value: 1 },
     ]);
-    if (far === null) return null;
+    if (far === null || (far && !canTakeStress(character, 1, "Going further"))) return null;
     if (far) spendStress(character, 1, `${def.name} — extended move`);
     showToast(`${def.name}: moved ${far ? action.move[1] : action.move[0]} zones.`);
     return { kind: "move", stress: far };
   }
 
   if (action.key === "quickness" || action.key === "duplicate") {
+    if (!canTakeStress(character, action.cost || 1, def.name)) return null;
     spendStress(character, action.cost || 1, def.name);
     showToast(`${def.name}: ${action.label}.`);
     return { kind: action.key, stress: action.cost || 1 };
@@ -178,6 +185,25 @@ async function resolveAction(character, entry, def, action) {
   return { kind: "roll", roll: r };
 }
 
+/** Stress taken on purpose needs Resolve to take it from (§3.3): at 0 the answer is no, and says why. */
+export function canTakeStress(character, amount, what) {
+  const left = character.state.resolve;
+  if (left >= amount) return true;
+  showToast(`${what} costs ${amount} Resolve and your hero has ${left ? `only ${left}` : "none"} left. A quiet scene gives it back.`, { variant: "warn", timeout: 5000 });
+  return false;
+}
+
+/** What a push costs, wherever it was pushed from. Indomitable can wave the 1s away once a session. */
+export async function chargePush(character, stress, reason) {
+  if (!stress) return;
+  if (R.hasTalent(character, "Indomitable") && !character.state.indomitableUsed && await confirmIndomitable(stress)) {
+    updateCharacter((c) => { c.state.indomitableUsed = true; }, { id: character.id });
+    showToast("Indomitable: all 1s ignored for this push.");
+    return;
+  }
+  spendStress(character, stress, reason);
+}
+
 export function spendStress(character, amount, reason) {
   updateCharacter((c) => {
     c.state.resolve = clamp(c.state.resolve - amount, 0, Derived.maxResolve(c));
@@ -213,7 +239,25 @@ export function pushCost(r) {
 }
 
 /** Shared result panel used by the roller, sheet and combat screens. */
-export function showRollResult(character, r, { damage = null, power = null, onPushed } = {}) {
+/**
+ * A roll whose result is still on screen, kept until it is answered: closing the app before Done
+ * would lose the second try, and anything that waits on the roll (`after`).
+ */
+const ROLL_KEY = `${STORAGE_PREFIX}pendingRoll`;
+const afterRoll = {};
+/** Something that has to happen once a roll is settled: `run(roll, data)`, by name so it survives a reload. */
+export function whenRolled(name, run) { afterRoll[name] = run; }
+export function resumeRoll() {
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem(ROLL_KEY)); } catch { /* unreadable: nothing to resume */ }
+  localStorage.removeItem(ROLL_KEY);
+  const who = p && Date.now() - p.at < 24 * 3600 * 1000 ? getCharacter(p.characterId) : null;
+  if (who) showRollResult(who, p.roll, { damage: p.damage, power: p.power, after: p.after });
+  return !!who;
+}
+
+export function showRollResult(character, r, { damage = null, power = null, onPushed, after = null } = {}) {
+  putItem(ROLL_KEY, JSON.stringify({ at: Date.now(), characterId: character.id, roll: r, damage, power, after }));
   const diceRow = el("div", { class: "dice-row", "aria-label": `Dice: ${r.dice.join(", ")}` },
     ...r.dice.map((v, i) => dieEl(v, i)));
   const outcome = Roller.describeOutcome(r);
@@ -229,7 +273,7 @@ export function showRollResult(character, r, { damage = null, power = null, onPu
     pushCost(r),
     damage !== null ? el("p", { text: `Damage on a hit: ${damage} (reduced by the target's Armor).` }) : null,
     r.sixes > 1 ? el("p", { text: `One 6 is enough. You have ${r.sixes - 1} extra, so add ${r.sixes === 2 ? "one good thing" : `up to ${r.sixes - 1} good things`} of your own.` })
-      : r.sixes ? null : el("p", { text: "You need at least one 6. Say what goes wrong, and the story goes on." }),
+      : r.sixes ? null : el("p", { text: "You need at least one 6, so it fails. The story goes on: think of what goes wrong. You can write it down after this." }),
     r.sixes > 1 ? ideaChips("great") : null,
     el("p", { class: "muted small fine", text: `${r.sixes ? `${r.sixes} six${r.sixes === 1 ? "" : "es"}` : "No 6s"} · ${outcome}${r.sixes > 1 ? " (a stunt is an extra good effect)" : ""}` }),
     power ? el("p", { class: "cite" }, el("a", { href: "#/rules/powers", class: "rules-link" }, "Rules: Using powers")) : null);
@@ -244,6 +288,7 @@ export function showRollResult(character, r, { damage = null, power = null, onPu
   } else if (pushCheck.ok) {
     body.append(pushNote(r, character.state.resolve));
   }
+  let pushed = false;
   const actions = [{ label: "Done", variant: "primary" }];
   if (pushCheck.ok) {
     actions.unshift({
@@ -253,24 +298,22 @@ export function showRollResult(character, r, { damage = null, power = null, onPu
         const manual = Settings.manualDice() ? await askManualFaces() : null;
         const res = Roller.pushRoll(character, r, manual);
         if (!res.ok) { showToast(res.reason, { variant: "warn" }); return; }
-        if (res.stress) {
-          const indomitable = R.hasTalent(character, "Indomitable") && !character.state.indomitableUsed;
-          if (indomitable) {
-            const use = await confirmIndomitable(res.stress);
-            if (use) {
-              updateCharacter((c) => { c.state.indomitableUsed = true; }, { id: character.id });
-              showToast("Indomitable: all 1s ignored for this push.");
-            } else spendStress(character, res.stress, "pushing the roll");
-          } else spendStress(character, res.stress, "pushing the roll");
-        }
+        await chargePush(character, res.stress, "pushing the roll");
+        pushed = true;
         close();
-        showRollResult(character, r, { damage, power, onPushed });
+        showRollResult(character, r, { damage, power, onPushed, after });
         if (onPushed) onPushed(r);
       },
     });
   }
   announce(`${r.label}: ${outcome}.`);
-  return modal({ title: "Roll result", body, actions, beat: true });
+  const shown = modal({ title: "Roll result", body, actions, beat: true });
+  shown.promise.then(() => {
+    if (pushed) return;   // the pushed roll has its own result, and keeps the rest waiting
+    localStorage.removeItem(ROLL_KEY);
+    if (after) afterRoll[after.name]?.(r, after);
+  });
+  return shown;
 }
 
 async function confirmIndomitable(stress) {
@@ -311,10 +354,11 @@ export async function useTalent(character, talentName) {
   }
   for (const a of actions) {
     list.append(el("button", { class: "choice", onclick: async () => {
+      if ((a.transfer || a.cost) && !canTakeStress(character, a.cost || 1, def.name)) return;
       m.close();
       if (a.transfer) {
-        const amount = Number(await promptNumber("How much stress do you take to restore an ally's Resolve? (max 5)", 1)) || 0;
-        if (amount > 0) { spendStress(character, Math.min(5, amount), "Inspiration"); showToast(`Ally restores ${Math.min(5, amount)} Resolve.`); }
+        const amount = Math.min(5, Number(await promptNumber("How much stress do you take to restore an ally's Resolve? (max 5)", 1)) || 0);
+        if (amount > 0 && canTakeStress(character, amount, def.name)) { spendStress(character, Math.min(5, amount), "Inspiration"); showToast(`Ally restores ${Math.min(5, amount)} Resolve.`); }
         return;
       }
       if (a.loner) {

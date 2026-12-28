@@ -60,6 +60,7 @@ export async function createCampaign(name) {
   await dbMod.set(dbMod.ref(database, `campaigns/${campaignId}/members/${user.uid}`), {
     displayName: name, characterId: Store.activeCharacterId(), role: "gm",
   });
+  await dbMod.set(dbMod.ref(database, `joinCodes/${joinCode}`), { campaignId, name });
   Store.saveCampaign({ campaignId, joinCode, name, role: "gm" });
   showToast(`Campaign created. Join code: ${joinCode}`, { variant: "good", timeout: 9000 });
   return { campaignId, joinCode };
@@ -69,15 +70,16 @@ export async function joinCampaign(joinCode) {
   const res = await init();
   if (!res.enabled) { showToast("Add Firebase keys to firebase-config.js to sync.", { variant: "warn" }); return null; }
   const { dbMod, db: database } = mods();
-  const snap = await dbMod.get(dbMod.query(dbMod.ref(database, "campaigns"), dbMod.orderByChild("meta/joinCode"), dbMod.equalTo(joinCode)));
-  if (!snap.exists()) { showToast("No campaign with that join code.", { variant: "warn" }); return null; }
-  const [campaignId, data] = Object.entries(snap.val())[0];
+  // The code has its own small entry: a player who is not in the campaign yet may not read the campaign.
+  const snap = /^[a-z0-9-]+$/.test(joinCode) ? await dbMod.get(dbMod.ref(database, `joinCodes/${joinCode}`)) : null;
+  if (!snap?.exists()) { showToast("No campaign with that join code.", { variant: "warn" }); return null; }
+  const { campaignId, name } = snap.val();
   const c = Store.activeCharacter();
   await dbMod.set(dbMod.ref(database, `campaigns/${campaignId}/members/${user.uid}`), {
     displayName: c?.identity?.heroName || "Player", characterId: c?.id || null, role: "player",
   });
-  Store.saveCampaign({ campaignId, joinCode, name: data.meta.name, role: "player" });
-  showToast(`Joined ${data.meta.name}.`, { variant: "good" });
+  Store.saveCampaign({ campaignId, joinCode, name, role: "player" });
+  showToast(`Joined ${name}.`, { variant: "good" });
   await publishCharacter();
   return { campaignId };
 }
@@ -137,7 +139,7 @@ export function renderSyncPanel() {
   const wrap = el("div", { class: "sync-panel" });
 
   if (!FIREBASE_ENABLED) {
-    wrap.append(el("p", { class: "muted small", text: "Local-only mode: everything works on this device with no configuration. To share a party and a combat tracker, add your Firebase keys to firebase-config.js and set FIREBASE_ENABLED to true — see the README." }));
+    wrap.append(el("p", { class: "muted small", text: "Local-only mode: everything works on this device with no configuration. To see each other's heroes in a party list, add your Firebase keys to firebase-config.js and set FIREBASE_ENABLED to true — see the README. Fights and dice stay on each phone, so play a fight on one device." }));
     wrap.append(el("button", { class: "btn ghost", onclick: () => modal({
       title: "Enable multiplayer",
       body: el("div", {},

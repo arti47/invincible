@@ -1,7 +1,7 @@
 // store.js — local/cloud persistence for characters, the team, combat and the roll log,
 // plus JSON export/import and the one-step undo stack used by lifecycle bundles.
 
-import { STORAGE_PREFIX, uid, deepClone, clamp } from "./core.js";
+import { STORAGE_PREFIX, UNDO_KEY, uid, deepClone, clamp, putItem } from "./core.js";
 import { normalizeCharacter, blankCharacter, maxHealth, maxResolve, resources } from "./derived.js";
 import * as R from "./rules.js";
 import * as Journal from "./journal.js";
@@ -23,9 +23,20 @@ function read(key, fallback) {
   try { const raw = localStorage.getItem(key); return raw === null ? fallback : JSON.parse(raw); }
   catch { return fallback; }
 }
-function write(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); return true; }
-  catch { return false; }
+function write(key, value) { return putItem(key, JSON.stringify(value)); }
+
+/** Every key the app keeps, as raw text. Settings are left out unless asked for. */
+/** A roll still on screen belongs to this moment: undo and backups leave it alone. */
+const TRANSIENT = new Set([UNDO_KEY, `${STORAGE_PREFIX}pendingRoll`]);
+const isSetting = (k) => k.startsWith(`${STORAGE_PREFIX}setting:`);
+function rawState({ settings = false } = {}) {
+  const out = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!k.startsWith(STORAGE_PREFIX) || TRANSIENT.has(k) || (!settings && isSetting(k))) continue;
+    out[k] = localStorage.getItem(k);
+  }
+  return out;
 }
 
 const listeners = new Set();
@@ -37,30 +48,31 @@ function emit(what) {
 
 /* ---------------------------------------------------------------- undo */
 
+/** One step, kept on the device so a reload does not take the way back with it. */
 let undoStack = null;
+const UNDO_FOR = 60 * 60 * 1000;   // an hour: after that it would undo an evening, not a slip
 
-export function snapshot(label) {
-  undoStack = { label, at: Date.now(), characters: read(K.characters, []), team: read(K.team, null),
-    combat: read(K.combat, null), tasks: read(K.tasks, []),
-    journal: Journal.exportState(),   // the roll log lives here now
-    solo: localStorage.getItem(`${STORAGE_PREFIX}solo`) };
+export function snapshot(label, { settings = false } = {}) {
+  undoStack = { label, at: Date.now(), settings, data: rawState({ settings }) };
+  // Best effort: with no room for a copy, the undo lasts until the app is closed.
+  try { localStorage.setItem(UNDO_KEY, JSON.stringify(undoStack)); } catch { localStorage.removeItem(UNDO_KEY); }
 }
-export function canUndo() { return !!undoStack; }
-export function undoLabel() { return undoStack?.label || null; }
+export function undoInfo() {
+  const u = undoStack || read(UNDO_KEY, null);
+  return u && u.data && Date.now() - u.at < UNDO_FOR ? u : null;
+}
 export function undo() {
-  if (!undoStack) return false;
-  write(K.characters, undoStack.characters);
-  if (undoStack.team) write(K.team, undoStack.team); else localStorage.removeItem(K.team);
-  if (undoStack.combat) write(K.combat, undoStack.combat); else localStorage.removeItem(K.combat);
-  write(K.tasks, undoStack.tasks || []);
-  if (undoStack.journal) Journal.importState(undoStack.journal);
-  if (undoStack.solo) localStorage.setItem(`${STORAGE_PREFIX}solo`, undoStack.solo);
-  else localStorage.removeItem(`${STORAGE_PREFIX}solo`);
-  undoStack = null;
+  const u = undoInfo();
+  if (!u) return false;
+  clearUndo();
+  for (const k of Object.keys(rawState({ settings: u.settings }))) if (!(k in u.data)) localStorage.removeItem(k);
+  for (const [k, v] of Object.entries(u.data)) putItem(k, v);
+  document.dispatchEvent(new CustomEvent("journal-changed"));
+  document.dispatchEvent(new CustomEvent("solo-changed"));
   emit("undo");
   return true;
 }
-export function clearUndo() { undoStack = null; }
+export function clearUndo() { undoStack = null; localStorage.removeItem(UNDO_KEY); }
 
 /* ---------------------------------------------------------------- characters */
 
@@ -93,6 +105,14 @@ export function saveCharacter(character) {
 export function deleteCharacter(id) {
   write(K.characters, read(K.characters, []).filter((c) => c.id !== id));
   if (activeCharacterId() === id) write(K.active, listCharacters()[0]?.id || null);
+  // A deleted hero does not go on fighting: their card leaves the scene, and a scene left with no
+  // hero in it is over.
+  const fight = read(K.combat, null);
+  if (fight?.combatants?.some((x) => x.refId === id)) {
+    fight.combatants = fight.combatants.filter((x) => x.refId !== id);
+    delete fight.pendingAttack;
+    if (fight.combatants.some((x) => x.refId)) write(K.combat, fight); else localStorage.removeItem(K.combat);
+  }
   emit("characters");
 }
 
@@ -270,6 +290,8 @@ export function clearCampaign() { localStorage.removeItem(K.campaign); emit("cam
 
 /* ---------------------------------------------------------------- export / import */
 
+const OWN_KEYS = new Set([...Object.values(K), `${STORAGE_PREFIX}journal`]);
+
 export function exportBackup() {
   return {
     app: "invincible-player",
@@ -282,6 +304,8 @@ export function exportBackup() {
     tasks: read(K.tasks, []),
     combat: read(K.combat, null),
     journal: Journal.exportState(),
+    // Everything else the app keeps: the crisis board, the settings, a half-made hero, lessons read.
+    extra: Object.fromEntries(Object.entries(rawState({ settings: true })).filter(([k]) => !OWN_KEYS.has(k))),
   };
 }
 
@@ -291,6 +315,7 @@ export function importBackup(json, { merge = false } = {}) {
   const data = typeof json === "string" ? JSON.parse(json) : json;
   if (!data || data.app !== "invincible-player") throw new Error("This file is not an Invincible Player backup.");
   const incoming = (data.characters || []).map(normalizeCharacter);
+  snapshot(merge ? "Merge a backup" : "Import a backup", { settings: true });
   if (merge) {
     const existing = listCharacters();
     const byId = new Map(existing.map((c) => [c.id, c]));
@@ -303,8 +328,13 @@ export function importBackup(json, { merge = false } = {}) {
     else if (data.rollLog) write(K.rollLog, data.rollLog);   // pre-journal backup
     if (data.tasks) write(K.tasks, data.tasks);
     if (data.combat) write(K.combat, data.combat); else localStorage.removeItem(K.combat);
+    if (data.extra) {   // backups from before v104 have none; what is here then stays
+      for (const k of Object.keys(rawState({ settings: true }))) if (!OWN_KEYS.has(k) && !(k in data.extra)) localStorage.removeItem(k);
+      for (const [k, v] of Object.entries(data.extra)) if (k.startsWith(STORAGE_PREFIX) && !TRANSIENT.has(k) && typeof v === "string") putItem(k, v);
+    }
   }
-  if (data.activeCharacter) write(K.active, data.activeCharacter);
+  if (merge) { if (!activeCharacterId() && incoming[0]) write(K.active, incoming[0].id); }
+  else if (data.activeCharacter) write(K.active, data.activeCharacter);
   else if (incoming[0]) write(K.active, incoming[0].id);
   emit("import");
   return incoming.length;

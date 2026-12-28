@@ -14,9 +14,9 @@
 // Nothing here rolls or decides anything itself: every choice calls the same function the board's
 // own button runs (`solo.soloActions`, `combat.combatActions`). No rules text is changed.
 
-import { el, clear, dieEl } from "./core.js";
+import { el, clear, dieEl, putItem, STORAGE_PREFIX } from "./core.js";
 import { icon, roleColour } from "./icons.js";
-import { setBeatHost, showToast, chooseModal, confirmModal, modal } from "./ui.js";
+import { setBeatHost, showToast, chooseModal, confirmModal, modal, screenChanged } from "./ui.js";
 import { momentFor, ideaChips } from "./plain.js";
 import { linkGlossary } from "./glossary-links.js";
 import { crisisDial, skyline, heroFigure, villainMask, headquarters, radar } from "./art.js";
@@ -25,16 +25,28 @@ import * as Store from "./store.js";
 import * as Derived from "./derived.js";
 import { Settings } from "./settings.js";
 import { soloActions, renderSolo, crisisNow } from "./solo.js";
-import { combatActions, currentTurn, attackBlockedReason, renderCombat, howToPlay } from "./combat.js";
+import { combatActions, currentTurn, attackBlockedReason, renderCombat, stuckFor, howToPlay } from "./combat.js";
 import { usePower } from "./power-automation.js";
-import { openAttributeGuide } from "./sheet.js";
+import { openAttributeGuide, doStabilise } from "./sheet.js";
+import { undoButton } from "./undo.js";
 import { OBJECTIVE_TIMER } from "../data-solo.js";
 import * as R from "./rules.js";
+import * as Roller from "./roller.js";
 
 let storyMount = null;
 let boardOpen = false;
 let sheetOpen = null;             // "vn-menu" | "vn-backlog" while one is up, so a redraw keeps it
+/** The line being written, per hero, saved as it is typed: closing the app must not lose it. */
+const DRAFT_KEY = `${STORAGE_PREFIX}storyDraft`;
 let draft = "";
+let draftFor = null;             // whose line it is
+function drafts() { try { return JSON.parse(localStorage.getItem(DRAFT_KEY)) || {}; } catch { return {}; } }
+function setDraft(text) {
+  draft = text;
+  const all = drafts();
+  if (text) all[draftFor] = text; else delete all[draftFor];
+  if (Object.keys(all).length) putItem(DRAFT_KEY, JSON.stringify(all)); else localStorage.removeItem(DRAFT_KEY);
+}
 let writing = false;             // the balloon is open for typing
 let last = null;                 // previous status, so a change can pulse
 let shownId = null;              // the beat on stage last render, so a new one animates in
@@ -42,6 +54,7 @@ let lastHealth = null;           // the hero's Health last render, so a drop sha
 let watchedSession = null;       // the open session last render, so its closing shows the splash
 let splash = null;               // { sessionId } while the issue-end splash is up
 let typer = null;
+let lastRun = 0;
 const pending = [];              // inline result beats still waiting on a button
 
 const motionOff = () => Settings.noMotion() || !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -98,6 +111,7 @@ function tagFor(entry) {
   if (entry.detail?.tag) return entry.detail.tag;
   const t = entry.text || "";
   if (entry.kind === "note") return "any";
+  if (foeRoll(entry)) return "foeRoll";
   if (entry.kind === "roll") return (entry.detail?.sixes || 0) > 1 ? "great" : entry.detail?.sixes ? "worked" : "failed";
   if (/^Crisis resolved/i.test(t)) return "closedCrisis";
   if (/alert/i.test(t)) return "alert";
@@ -113,8 +127,14 @@ function tagFor(entry) {
 }
 
 /** A roll in words; the dice are drawn under it, so they are not repeated as numbers. */
+/** An enemy's roll: no attribute of the hero's was rolled, and the hero is not the one rolling. */
+const foeRoll = (e) => e?.kind === "roll" && !e.detail?.attribute && !e.detail?.by && !(e.text || "").startsWith(Store.activeCharacter()?.identity.heroName || "\u0000");
 function plainText(e) {
   if (e.kind !== "roll" || !e.detail?.dice?.length || e.detail.sixes === undefined) return e.text || "";
+  if (foeRoll(e)) {
+    const parts = (e.text || "").split(" — ");
+    return `${parts[0]}${parts[1]?.includes("→") ? ` attacks ${parts[1].split("→")[1].split(":")[0].trim()}` : ""}: ${e.detail.sixes ? "they roll a 6" : "no 6 for them"}.`;
+  }
   const what = (e.text || "").split(" — ")[0].replace(/ roll$/, "");
   return `${what}: ${e.detail.sixes > 1 ? "it worked, better than planned" : e.detail.sixes ? "it worked" : "no 6, so it did not work"}.`;
 }
@@ -129,43 +149,73 @@ const choice = (label, run, { primary = false, hint = "", key = "", ico = "play"
 function fightChoices(combat, mounts) {
   const up = currentTurn(combat);
   const list = [];
+  // Someone else's fight: go back to the hero who is in it, or throw it away. Never play it as
+  // this hero's, and never call it lost because this hero is not standing in it.
   const standing = (side) => combat.combatants.filter((c) => (side === "adversary" ? c.side === "adversary" : c.side !== "adversary") && c.health > 0);
   // The fight is decided when one side has nobody standing: say so, and make ending it the move.
   if (!standing("adversary").length || !standing("heroes").length) {
     const won = !standing("adversary").length;
     return [choice(won ? "The fight is won: carry on" : "Your side is down: carry on", () => combatActions.end(mounts.combat, { decided: true }),
-      { primary: true, key: "end-fight", ico: won ? "check" : "alert", hint: won ? "Get your breath back." : "Not the end. See where your hero wakes up." })];
+      { primary: true, key: "end-fight", ico: won ? "check" : "alert", hint: won ? "Get your breath back." : "Knocked out, not dead. See where your hero wakes up." })];
   }
   if (!up) {
     list.push(choice("Next round", () => combatActions.nextRound(mounts.combat), { primary: true, key: "next-round", ico: "play", hint: "Everyone gets another turn." }));
   } else {
     const blocked = attackBlockedReason(combat, up);
     const hero = up.side === "hero";
+    const escapes = combatActions.escapes(up.id);
+    if (hero) for (const x of escapes) list.push(choice(`${up.name}: ${x.title.toLowerCase()}`, () => combatActions.escape(up.id, x.key, mounts.combat),
+      { primary: !!blocked && !list.length, key: `escape-${x.key}`, ico: "burst", hint: `${blocked ? "Stuck: no attacking until you are free. " : ""}Roll ${x.dice} ${x.dice === 1 ? "die" : "dice"} (${x.attr.toUpperCase()}). ${x.holder ? `Get more 6s than ${x.holder}, who holds on.` : "One 6 does it."} ${x.turn ? "Takes your turn." : "It does not use up your turn."}` }));
     if (!blocked && hero) list.push(choice(`${up.name} attacks`, () => combatActions.attack(up.id, mounts.combat),
       { primary: true, key: "attack", ico: "attack", hint: "Your turn. Pick how, then the dice roll." }));
-    else if (!blocked) list.push(
+    else if (!hero && (!blocked || escapes.length)) list.push(
       choice(`Let the app play ${up.name}'s turn`, () => combatActions.auto(up.id, mounts.combat),
-        { primary: true, key: "attack", ico: "die", hint: "It attacks. You choose how your hero defends." }),
-      choice(`I choose what ${up.name} does`, () => combatActions.attack(up.id, mounts.combat), { key: "attack-mine", ico: "attack" }));
+        { primary: true, key: "attack", ico: "die", hint: blocked ? "It tries to get free first." : "It attacks. You choose how your hero defends." }),
+      ...(blocked ? [] : [choice(`I choose what ${up.name} does`, () => combatActions.attack(up.id, mounts.combat), { key: "attack-mine", ico: "attack", hint: "You pick the attack and who it goes for." })]));
     const c = hero && up.refId ? Store.getCharacter?.(up.refId) || Store.activeCharacter() : null;
-    if (hero && c && (c.powers || []).length) {
+    const usable = hero && c ? (c.powers || []).map((p, i) => [p, i]).filter(([p]) => !stuckFor(up, p)) : [];
+    if (usable.length) {
       list.push(choice("Use a power", async () => {
-        const pick = await chooseModal("Which power?", c.powers.map((p, i) => ({ label: R.powerDisplayName(p), value: i })));
+        const pick = await chooseModal("Which power?", usable.map(([p, i]) => ({ label: R.powerDisplayName(p), hint: Roller.powerAttackKind(p) ? "An attack: it takes your turn" : ({ full: "Takes your turn", quick: "A quick move: you can still attack" }[R.findPower(p.name)?.action] || "Does not use up your turn"), value: i })));
         if (pick === null || pick === undefined) return;
         // Attack powers (SNARE, BLAST, STUN…) go through the board's attack: target, defence, roll,
         // damage and condition applied, turn spent. Everything else opens the power sheet.
-        if (R.findPower(c.powers[pick].name)?.attack) return combatActions.power(up.id, mounts.combat, c.powers[pick]);
-        usePower(c, c.powers[pick]);
-      }, { key: "power", ico: "burst" }));
+        const power = c.powers[pick];
+        if (Roller.powerAttackKind(power)) return combatActions.power(up.id, mounts.combat, power);
+        usePower(c, power, { onResolved: () => combatActions.spendPower(up.id, power.name, mounts.combat), onAttack: () => combatActions.power(up.id, mounts.combat, power) });
+      }, { key: "power", ico: "burst", hint: blocked ? "Only the ones that work while you are stuck." : "Attack with it, or do what only your hero can." }));
     }
     list.push(choice(hero ? "Wait this turn" : `${up.name} waits`, () => {
       const cbt = Store.getCombat();
       const me = cbt?.combatants.find((x) => x.id === up.id);
       if (me) { me.acted = true; Store.saveCombat(cbt); Journal.record({ kind: "state", text: `${up.name} waits this turn.`, detail: { tag: "hold" } }); }
-    }, { key: "pass", ico: "clock" }));
+    }, { key: "pass", ico: "clock", hint: hero ? "Do nothing until the next round." : "They do nothing until the next round." }));
   }
-  list.push(choice("End the fight", () => combatActions.end(mounts.combat), { key: "end-fight", ico: "close" }));
+  list.push(choice("End the fight", () => combatActions.end(mounts.combat), { key: "end-fight", ico: "close", hint: "Someone runs, gives up or is stopped. You say who." }));
   return list;
+}
+
+/** A dying hero gets the book's one try; a dead one gets their ending, and the next hero steps up. */
+function fateChoices(hero, fate, open) {
+  const name = hero.identity.heroName || "your hero";
+  if (fate === "dying") return [choice(`Try to save ${name}`, () => doStabilise(hero),
+    { primary: true, key: "save-hero", ico: "die", hint: hero.state.dying?.stabiliseAttempted ? "The one try has been made." : "One try. A 6 saves them; no 6, and they die." })];
+  if (open) return [choice(`Say goodbye to ${name}`, () => soloActions.farewell(hero), { primary: true, key: "farewell", ico: "journal", hint: "Ends this issue and keeps all you wrote. Then you pick another hero." })];
+  return [choice("Play another hero", () => { location.hash = "#/heroes"; }, { primary: true, key: "other-hero", ico: "hero", hint: "Pick one you have, or make a new one." })];
+}
+
+/** Is the fight on the board another hero's? */
+function othersFight(hero) {
+  const c = Store.getCombat();
+  const ids = c?.active ? c.combatants.map((x) => x.refId).filter(Boolean) : [];
+  return ids.length > 0 && !ids.includes(hero.id);
+}
+/** The fight on the board is another hero's. */
+function foreignFightChoices(owner, hero) {
+  const them = owner.identity.heroName || "the other hero", me = hero.identity.heroName || "this hero";
+  return [
+    choice(`Go back to ${them}`, () => Store.setActiveCharacter(owner.id), { primary: true, key: "back-to", ico: "hero", hint: "Finish their fight first." }),
+    choice(`Start fresh with ${me}`, () => soloActions.startFresh(), { key: "fresh", ico: "alert", hint: `Drops ${them}'s fight and crisis. You can undo it.` })];
 }
 
 function loopChoices(mounts) {
@@ -176,7 +226,7 @@ function loopChoices(mounts) {
   if (step === 1) return [choice("Make an event check", () => S.eventCheck(b), { primary: true, key: "event", ico: "die", hint: "See if it gets worse before you get there." }),
     choice("Ask the dice a question", () => S.oracle(b), { key: "oracle", ico: "oracle", hint: "Ask a yes / no question about the story." })];
   if (step === 2) return [choice("Take on the crisis", () => S.engage(b), { primary: true, key: "engage", ico: "target", hint: "Your hero steps in. The danger starts getting closer." }),
-    choice("Another event check", () => S.eventCheck(b), { key: "event", ico: "die" }),
+    choice("Another event check", () => S.eventCheck(b), { key: "event", ico: "die", hint: "Wait and see if something else happens first." }),
     choice("Ask the dice a question", () => S.oracle(b), { key: "oracle", ico: "oracle", hint: "Ask a yes / no question about the story." })];
   if (step === 3) {
     const list = [];
@@ -263,6 +313,9 @@ function sceneLook(e, hero) {
   const colour = roleColour(hero.identity.role);
   if (!e) return { mood: "calm", art: [skyline(), el("span", { class: "vn-figure" }, heroFigure(colour))] };
   if (e.kind === "note") return { mood: "calm", art: [skyline(), el("span", { class: "vn-figure" }, heroFigure(colour))] };
+  if (tag === "foeRoll") return { mood: "danger", art: [skyline(), el("span", { class: "vn-mask" }, villainMask())] };
+  if (tag === "saved") return { mood: "calm", art: [skyline()] };
+  if (tag === "died") return { mood: "grim", art: [skyline()] };
   if (e.kind === "roll") return { mood: e.detail?.sixes ? "good" : "grim", art: [skyline(), el("span", { class: "vn-burst" }, icon("burst", { size: 160 }))] };
   if (tag === "fightLost" || tag === "heroDown") return { mood: "grim", art: [skyline(), el("span", { class: "vn-figure" }, heroFigure(colour))] };
   if (["foeHurt", "foeDown", "heroSafe", "foeMiss", "fightWon", "closedCrisis", "lucky", "closer", "reached"].includes(tag)) return { mood: "good", art: [skyline(), el("span", { class: "vn-figure" }, heroFigure(colour))] };
@@ -308,16 +361,24 @@ function sceneEl(e, hero, { animate }) {
     // emergency is "one tap away" while one is running read as if the game had not started.
     const st = soloActions.state();
     const live = st.alertParts?.headline || st.alert || "";
-    const left = live && soloActions.leftover(hero);
+    const left = soloActions.leftover(hero);
     const owner = left && st.heroId ? Store.getCharacter?.(st.heroId) : null;
+    const dead = Derived.fate(hero) === "dead";
+    if (dead) {
+      card.append(el("p", { class: "story-kicker", text: "The last page" }),
+        el("h2", { class: "vn-title", text: hero.identity.heroName || "Your hero" }),
+        el("p", { class: "vn-text", text: "Their story is over. Everything you wrote about them is in the journal." }));
+      scene.append(card);
+      return scene;
+    }
     // Element.append prints a null child as the word "null"; only real nodes go in.
     card.append(...[
       el("p", { class: "story-kicker", text: `Issue #${Journal.issueNumber(null, { carryOn: !left && soloActions.unfinished() })}${left ? "" : live ? " · in progress" : ""}` }),
       el("h2", { class: "vn-title", text: hero.identity.heroName || hero.identity.realName || "Your hero" }),
       live ? el("p", { class: "vn-text", text: left
-        ? `A crisis is still on the board from ${owner ? `${owner.identity.heroName || "another hero"}'s game` : "earlier play"}: ${live}`
-        : `The crisis: ${live}` }) : null,
-      left ? el("p", { class: "vn-text vn-hint", text: "Take it on, or clear it and start with new trouble." })
+        ? `A crisis is still open from ${owner ? `${owner.identity.heroName || "another hero"}'s game` : "earlier play"}: ${live}`
+        : `The crisis: ${live}` }) : left ? el("p", { class: "vn-text", text: `${owner?.identity.heroName || "Another hero"} is still in the middle of an issue.` }) : null,
+      left ? el("p", { class: "vn-text vn-hint", text: othersFight(hero) ? "Their fight is not over yet. Finish it, or clear everything and start with new trouble." : "Take it on, or clear it and start with new trouble." })
         : live ? el("p", { class: "vn-text vn-hint", text: "Pick a card below to carry on." })
         : prev ? el("p", { class: "vn-text", text: `Previously… ${prev.text}` })
           : el("p", { class: "vn-text", text: "The app rolls the dice and throws trouble at you. You say what happens." }),
@@ -410,6 +471,7 @@ function goalEl(st, run, mounts) {
 
 export function renderStory(mount, { keepScroll = false } = {}) {
   storyMount = mount;
+  screenChanged();
   clear(mount);
   const hero = Store.activeCharacter();
   if (!hero) {
@@ -422,7 +484,13 @@ export function renderStory(mount, { keepScroll = false } = {}) {
   void keepScroll;
 
   const combat = combatActions.combat();
-  const fighting = !!(combat?.active && combat.combatants?.length);
+  const fightOn = !!(combat?.active && combat.combatants?.length);
+  const inIt = fightOn ? combat.combatants.map((c) => c.refId).filter(Boolean) : [];
+  // Another hero's fight is not this one's: it is offered back, not played.
+  const foreign = inIt.length && !inIt.includes(hero.id) ? Store.getCharacter(inIt[0]) : null;
+  const fighting = fightOn && !foreign;
+  const fate = Derived.fate(hero);
+  if (draftFor !== hero.id) { draftFor = hero.id; draft = drafts()[hero.id] || ""; writing = false; last = null; lastHealth = null; }
   const st = soloActions.state();
   const cn = crisisNow();
   const step = soloActions.step();
@@ -430,9 +498,12 @@ export function renderStory(mount, { keepScroll = false } = {}) {
 
   // ---- the open session; a session that closed since the last render brings up the splash.
   const j = Journal.load();
-  const open = Journal.openSession(j);
+  // A session left open by another hero's game is theirs, not this hero's story.
+  const anyOpen = Journal.openSession(j);
+  const open = anyOpen && (!anyOpen.characterId || anyOpen.characterId === hero.id) ? anyOpen : null;
   if (watchedSession && !open && j.sessions.some((s) => s.id === watchedSession && s.endedAt)) splash = { sessionId: watchedSession };
-  if (open) splash = null;
+  // A hero who died has their own last page: nothing is "to be continued".
+  if (open || fate) splash = null;
   watchedSession = open?.id || null;
   const mine = (e) => !e.characterId || e.characterId === hero.id;
   const list = open ? j.entries.filter((e) => e.sessionId === open.id && mine(e)).sort((a, b) => (a.seq || 0) - (b.seq || 0)) : [];
@@ -463,6 +534,7 @@ export function renderStory(mount, { keepScroll = false } = {}) {
   last = status;
   lastHealth = hero.state.health;
 
+  const overAndDone = fate === "dead" && !open && !fighting;   // nothing left to write about
   // ---- the stage: the splash, a waiting result, or the latest beat.
   const showing = splash ? `splash:${splash.sessionId}` : latest?.id || "cover";
   const animate = showing !== shownId;
@@ -476,18 +548,19 @@ export function renderStory(mount, { keepScroll = false } = {}) {
   const q = tag === "carryOn" ? momentFor(tag).q : promptFor(open ? latest : null);
   const ta = el("textarea", { class: "input story-text", rows: "3", placeholder: q, "aria-label": q, "data-bot": "story-text" });
   ta.value = draft;
-  ta.addEventListener("input", () => { draft = ta.value; });
+  ta.addEventListener("input", () => setDraft(ta.value));
   const saveNote = () => {
     const text = ta.value.trim();
     if (!text) return;
-    if (!Journal.openSession()) soloActions.openSitting(hero.id);
+    if (!open || !Journal.openSession()) soloActions.openSitting(hero.id);
     Journal.addNote(text, hero.id);
-    draft = ""; writing = false;
+    setDraft(""); writing = false;
+    if (storyMount?.isConnected) schedule();
   };
   ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveNote(); } });
   const write = el("div", { class: `story-write ${writing ? "open" : ""}`, id: "vn-write" },
     el("label", { class: "story-q", text: q }), ta,
-    ideaChips(tag, { onPick: (text) => { ta.value = ta.value.trim() ? `${ta.value.trim()} ${text}` : text; draft = ta.value; ta.focus(); }, lead: "Anything goes, and you can skip it. Need an idea? Tap one:" }),
+    ideaChips(tag, { onPick: (text) => { ta.value = ta.value.trim() ? `${ta.value.trim()} ${text}` : text; setDraft(ta.value); ta.focus(); }, lead: "Anything goes, and you can skip it. Need an idea? Tap one to put it in the box:" }),
     el("div", { class: "row-actions" },
       el("button", { class: "btn tiny primary", "data-bot": "write-it", onclick: saveNote }, icon("pen", { size: 14 }), " Write it"),
       el("button", { class: "btn tiny ghost", onclick: () => { writing = false; write.classList.remove("open"); } }, "Not now")));
@@ -500,21 +573,31 @@ export function renderStory(mount, { keepScroll = false } = {}) {
   const combatMount = el("div", { class: "story-board-combat" });
   const mounts = { board: boardMount, combat: combatMount };
   // A crisis this hero did not start: ask first, never hand it over as if they had rolled it.
-  const leftover = !fighting && !open && soloActions.leftover(hero);
-  const opts = fighting ? fightChoices(combat, mounts)
+  const leftover = !fighting && !foreign && soloActions.leftover(hero);
+  const owner = leftover ? Store.getCharacter(st.heroId) : null;
+  const downToFate = fate && (!fighting || !combat.combatants.some((c) => c.side !== "adversary" && c.health > 0));
+  const opts = downToFate ? fateChoices(hero, fate, !!open || fighting)
+    : foreign ? foreignFightChoices(foreign, hero)
+    : fighting ? fightChoices(combat, mounts)
     : leftover ? [
-      choice("Start fresh", () => soloActions.startFresh(), { primary: true, key: "fresh", ico: "alert", hint: "Clear the old trouble and begin with new." }),
-      choice("Take it on", () => soloActions.adopt(hero), { key: "adopt", ico: "target", hint: "Carry on with this crisis as your hero's." })]
+      choice("Start fresh", () => soloActions.startFresh(), { primary: true, key: "fresh", ico: "alert", hint: "Drop the old trouble and begin with new. You can undo it." }),
+      ...(owner && Derived.fate(owner) !== "dead" ? [choice(`Go back to ${owner.identity.heroName || "the other hero"}`, () => Store.setActiveCharacter(owner.id), { key: "back-to", ico: "hero", hint: "Carry on with their story instead." })] : []),
+      choice("Take it on", () => soloActions.adopt(hero), { key: "adopt", ico: "target", hint: "Your new hero takes over this crisis." })]
     : loopChoices(mounts);
-  const run = async (fn) => { closeSheets(); try { await fn(); } catch (err) { console.error(err); showToast(String(err.message || err), { variant: "danger" }); } schedule(); };
+  const run = async (fn) => {
+    // Three quick presses are one press: the same move never starts twice on top of itself.
+    const now = Date.now();
+    if (now - lastRun < 250 && document.querySelector(".modal-backdrop")) return;
+    lastRun = now;
+    closeSheets(); try { await fn(); } catch (err) { console.error(err); showToast(String(err.message || err), { variant: "danger" }); } schedule(); };
   const up = fighting ? currentTurn(combat) : null;
   const choices = el("nav", { class: "story-choices", "aria-label": "What happens next" },
-    el("p", { class: "story-kicker", text: fighting ? `Round ${combat.round} — ${up?.name ? `${up.name}'s turn` : "everyone has had a turn"}` : "What happens next?" }),
+    el("p", { class: "story-kicker", text: foreign || downToFate ? "What happens next?" : fighting ? `Round ${combat.round} — ${up?.name ? `${up.name}'s turn` : "everyone has had a turn"}` : "What happens next?" }),
     ...opts.map((o) => el("button", { class: `story-choice ${o.primary ? "primary" : ""}`, "data-choice": o.key, "data-bot": "story-choice", "data-bot-key": o.key, "data-bot-primary": o.primary ? "1" : null, title: o.hint || o.label,
       "aria-description": o.hint || null, onclick: () => run(o.run) },
       el("span", { class: "choice-ico", "aria-hidden": "true" }, icon(o.ico, { size: 26 })),
       el("span", { class: "story-choice-text" }, el("strong", { text: o.label }), o.hint ? el("small", { text: o.hint }) : null))));
-  const crisisOn = !fighting && !leftover && !!st.alert;
+  const crisisOn = !fightOn && !leftover && !fate && !!st.alert;
   const goal = crisisOn && step === 3 ? goalEl(st, run, mounts) : null;
   // How a crisis ends is the player's call, so the button that says so stays in sight.
   const finish = crisisOn && (step === 3 || (step === 2 && st.struck))
@@ -534,15 +617,17 @@ export function renderStory(mount, { keepScroll = false } = {}) {
       menuItem("Story so far", "journal", () => toggleSheet("vn-backlog"), { "aria-controls": "vn-backlog", stay: true }),
       menuItem(fighting ? "The fight board" : "Timers & crises", "map", () => openBoard(fighting ? null : "solo-timers"), { "aria-controls": "story-board", stay: true }),
       menuItem("Which dice do I roll?", "die", () => openAttributeGuide()),
-      fighting ? null : menuItem("Something else…", "question", () => soloActions.move(boardMount), { "data-choice": "else" }),
-      !fighting && st.alert ? menuItem("Start a fresh crisis", "alert", async () => {
+      fightOn || fate || leftover ? null : menuItem("Something else…", "question", () => soloActions.move(boardMount), { "data-choice": "else" }),
+      !fighting && st.alert ? menuItem("Drop this crisis, start a new one", "alert", async () => {
         if (await confirmModal("Throw away the trouble you are in now and begin with something new? What you wrote is kept, and you can undo this straight after.",
           { title: "Start a fresh crisis", confirmLabel: "Clear the board", variant: "warn" })) soloActions.startFresh();
       }, { "data-choice": "fresh-menu" }) : null,
-      !fighting && soloActions.inSession() && step !== 5 ? menuItem("Stop for tonight", "clock", () => soloActions.stop(boardMount), { "data-choice": "stop" }) : null,
+      !fightOn && !leftover && !fate && soloActions.inSession() && step !== 5 ? menuItem("Stop for tonight", "clock", () => soloActions.stop(boardMount), { "data-choice": "stop" }) : null,
       menuItem("My hero", "hero", () => { location.hash = "#/sheet"; }),
       menuItem("How do I play?", "learn", () => howToPlay()),
-      menuItem("Leave to the title screen", "home", () => { location.hash = "#/home"; })));
+      menuItem("Leave to the title screen", "home", () => { location.hash = "#/home"; }),
+      undoButton("vn-menu-item")),
+    el("p", { class: "muted small", text: "Everything is saved as you play, so you can leave or close the app at any time. “Stop for tonight” also ends this chapter of the journal." }));
 
   // ---- the backlog: the open session, one beat per entry — the journal as it is being written.
   const stream = el("div", { class: "story-stream", role: "log", "aria-label": "The story so far" },
@@ -556,18 +641,18 @@ export function renderStory(mount, { keepScroll = false } = {}) {
   const board = el("aside", { class: `story-board ${boardOpen ? "open" : ""}`, id: "story-board", "aria-label": "The board", "aria-hidden": boardOpen ? "false" : "true" },
     el("div", { class: "story-board-head" }, el("h2", { text: fighting ? "The fight and the board" : "The board" }),
       el("button", { class: "icon-btn story-board-close", "aria-label": "Close the board", "data-bot": "board-close", onclick: closeBoard }, icon("close", { size: 18 }))),
-    fighting ? combatMount : null, boardMount);
+    fightOn ? combatMount : null, boardMount);
   // The board button in the HUD is for wide screens' parity with phones; the menu also opens it.
   strip.insertBefore(el("button", { class: "btn tiny story-board-btn", "aria-expanded": boardOpen ? "true" : "false", "aria-controls": "story-board",
     onclick: () => (boardOpen ? closeBoard() : openBoard()) }, icon("map", { size: 16 }), el("span", { class: "sr-only", text: "Board" })), strip.lastElementChild);
 
   const root = el("div", { class: `story vn${hit && !motionOff() ? " vn-hit" : ""}` },
-    el("div", { class: "story-main" }, strip, fighting ? foesEl(combat) : null, stage, splash ? null : balloon, splash ? null : write, splash ? null : goal, splash ? null : choices, splash ? null : finish),
+    el("div", { class: "story-main" }, strip, fighting ? foesEl(combat) : null, stage, splash || overAndDone ? null : balloon, splash ? null : write, splash ? null : goal, splash ? null : choices, splash ? null : finish),
     board, menu, backlog);
   mount.append(root);
   if (hit && !motionOff()) setTimeout(() => root.classList.remove("vn-hit"), 450);
   // The board renders into the drawer once it is in the document (it looks up its own panels).
-  if (fighting) renderCombat(combatMount);
+  if (fightOn) renderCombat(combatMount);
   renderSolo(boardMount);
   document.body.dataset.crisis = st.alert ? cn.phase.key : "";
   window.scrollTo(0, 0);

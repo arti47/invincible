@@ -8,7 +8,7 @@
         },
         "members": {
           "$uid": {
-            ".write": "auth != null && ($uid === auth.uid || data.parent().parent().child('members').child(auth.uid).child('role').val() === 'gm')"
+            ".write": "auth != null && (data.parent().parent().child('members').child(auth.uid).child('role').val() === 'gm' || ($uid === auth.uid && (!newData.exists() || newData.child('role').val() === 'player' || data.parent().parent().child('meta').child('ownerUid').val() === auth.uid)))"
           }
         },
         "team": {
@@ -32,6 +32,12 @@
       "$characterId": {
         ".read": "auth != null && (data.child('owner').val() === auth.uid || root.child('campaigns').child(data.child('campaignId').val()).child('members').child(auth.uid).child('role').val() === 'gm')",
         ".write": "auth != null && (!data.exists() || data.child('owner').val() === auth.uid || root.child('campaigns').child(data.child('campaignId').val()).child('members').child(auth.uid).child('role').val() === 'gm')"
+      }
+    },
+    "joinCodes": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && !data.exists() && root.child('campaigns').child(newData.child('campaignId').val()).child('meta').child('ownerUid').val() === auth.uid"
       }
     }
   }

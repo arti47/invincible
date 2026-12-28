@@ -36,12 +36,13 @@ const ux = {
           await u.tap("Make the event check", { result: true });
         } else if (await u.sees("Make an event check")) await u.tap("Make an event check", { result: true });
         else if (await u.sees("Another event check")) await u.tap("Another event check", { result: true });
-        else { await u.tap("Menu"); await u.tap("Start a fresh crisis"); if (await u.sees("Start fresh")) await u.tap("Start fresh"); await u.tap("Sound the crisis alert"); await u.tap("Pick for me"); await u.tap("Make the event check", { result: true }); }
+        else { await u.tap("Menu"); await u.tap("Drop this crisis, start a new one"); if (await u.sees("Start fresh")) await u.tap("Start fresh"); await u.tap("Sound the crisis alert"); await u.tap("Pick for me"); await u.tap("Make the event check", { result: true }); }
         await u.expect("[data-bot=event-check]", "The event check says what happened");
       } },
 
     { id: "first-roll", goal: "Roll one of your hero's attributes and see what happened", budget: { taps: 7, seconds: 40 },
       async run(u) {
+        if (await u.sees("Done")) await u.tap("Done");              // a roll left unanswered comes back: answer it first
         if (await u.sees("Play")) { await u.tap("Play"); }
         if (await u.sees("Menu")) { await u.tap("Menu"); await u.tap("My hero"); }
         await u.tap("Roll");

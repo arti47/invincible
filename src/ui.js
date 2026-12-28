@@ -31,12 +31,32 @@ export function setBeatHost(host) { beatHost = host; }
 
 function asBeat({ title, bodyWrap, actions, beat, size }) {
   if (!beatHost || (beatHost.active && !beatHost.active()) || beat === false || size === "help-sheet") return false;
-  if (bodyWrap.querySelector("input, select, textarea, .choice, .choice-list")) return false;
   if (beat === true) return true;
+  if (bodyWrap.querySelector("input, select, textarea, .choice, .choice-list")) return false;
   return actions.length <= 1;
 }
 
+/**
+ * A double tap must not answer the question that the first tap opened. A second tap in the same
+ * place, before anyone could have read the new dialog or scene, is swallowed. Only a real finger or
+ * a real double click counts; the keyboard and separate mouse clicks are left alone.
+ */
+let changedAt = 0;
+let touch = false;
+let lastTap = { t: 0, x: 0, y: 0 };
+export function screenChanged() { changedAt = performance.now(); }
+document.addEventListener("pointerdown", (e) => { touch = e.pointerType === "touch"; }, true);
+document.addEventListener("click", (e) => {
+  if (!e.isTrusted || (!e.clientX && !e.clientY)) return;
+  const t = performance.now();
+  const again = (touch || e.detail > 1) && t - lastTap.t < 400 && changedAt > lastTap.t && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30;
+  if (again) { e.stopPropagation(); e.preventDefault(); }
+  lastTap = { t: again ? lastTap.t : t, x: e.clientX, y: e.clientY };
+}, true);
+
 export function modal({ title, body, actions = [], dismissible = true, size = "", beat }) {
+  screenChanged();
+  const openedOn = location.hash;
   lastFocus = document.activeElement;
   const backdrop = el("div", { class: "modal-backdrop" });
   const bodyWrap = el("div", { class: "modal-body" });
@@ -77,6 +97,7 @@ export function modal({ title, body, actions = [], dismissible = true, size = ""
     openModals = Math.max(0, openModals - 1);
     if (!openModals) document.body.classList.remove("modal-open");
     document.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("hashchange", onLeave);
     if (lastFocus && lastFocus.focus) lastFocus.focus();
     resolveFn(value);
   };
@@ -102,9 +123,20 @@ export function modal({ title, body, actions = [], dismissible = true, size = ""
     else if (e.key === "Tab") trapFocus(dialog, e);
   }
 
+  // The phone's Back button (or any change of screen) takes the dialog with it. `left` tells the
+  // opener that nobody answered, so a result that still counts can be shown again.
+  const api = { close, body: bodyWrap, promise, dialog, left: false };
+  function onLeave() {
+    if (!backdrop.isConnected) { window.removeEventListener("hashchange", onLeave); return; }
+    if (location.hash === openedOn) return;
+    api.left = true;
+    close(null);
+  }
+  window.addEventListener("hashchange", onLeave);
+
   backdrop.addEventListener("click", (e) => { if (e.target === backdrop && dismissible) close(null); });
   // A link to another screen leaves the dialog behind it: the route changes, so the dialog goes too.
-  dialog.addEventListener("click", (e) => { if (e.target.closest?.('a[href^="#/"]')) close(null); });
+  dialog.addEventListener("click", (e) => { if (e.target.closest?.('a[href^="#/"]')) { api.left = true; close(null); } });
   document.addEventListener("keydown", onKey, true);
   // Bottom sheets on a phone: drag the header down to dismiss.
   if (dismissible) {
@@ -128,7 +160,7 @@ export function modal({ title, body, actions = [], dismissible = true, size = ""
   document.body.classList.add("modal-open");
   const focusTarget = dialog.querySelector("input, select, textarea, button.btn") || dialog.querySelector("button");
   if (focusTarget) focusTarget.focus();
-  return { close, body: bodyWrap, promise, dialog };
+  return api;
 }
 
 export function showToast(message, { variant = "", timeout = 3200, action } = {}) {

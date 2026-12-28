@@ -2,7 +2,7 @@
 // Every demo runs on a disposable copy of TUTORIAL_HERO. Nothing here touches the player's
 // characters, and no demo roll is written to the shared roll log.
 
-import { el, clear, dieEl, d6, d66, roll2d6, pool, countSixes, countOnes, tableLookup, STORAGE_PREFIX } from "./core.js";
+import { el, clear, dieEl, d6, d66, roll2d6, pool, countSixes, countOnes, tableLookup, putItem, STORAGE_PREFIX } from "./core.js";
 import { showToast, announce, helpPanel } from "./ui.js";
 import * as R from "./rules.js";
 import { D } from "./rules.js";
@@ -32,7 +32,7 @@ const DONE_KEY = `${STORAGE_PREFIX}learn-done`;
 function doneSet() { try { return new Set(JSON.parse(localStorage.getItem(DONE_KEY) || "[]")); } catch { return new Set(); } }
 function setDone(id, on) {
   const s = doneSet(); on ? s.add(id) : s.delete(id);
-  try { localStorage.setItem(DONE_KEY, JSON.stringify([...s])); } catch { /* storage unavailable */ }
+  putItem(DONE_KEY, JSON.stringify([...s]));
 }
 function starRow(tut) {
   const done = doneSet();
@@ -151,7 +151,7 @@ function chapterCard(ch, open, hero, mount, id) {
       el("p", { class: "small", text: step.roll.caption })));
     if (step.demo) {
       const out = el("div", { class: "tut-demo-out", "aria-live": "polite" });
-      li.append(el("button", { class: "btn tiny primary", onclick: () => runDemo(step.demo, out, hero) }, "Try it"), out);
+      li.append(el("button", { class: "btn tiny", onclick: () => runDemo(step.demo, out, hero) }, "Try it"), out);
     }
     list.append(li);
   }

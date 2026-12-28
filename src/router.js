@@ -22,7 +22,7 @@ const ROUTES = [
   { path: "sheet", label: "Hero", icon: "hero", nav: "tab", render: (m) => Sheet.renderSheet(m) },
   { path: "combat", label: "Action", icon: "combat", nav: "more", desc: "Initiative, combatants and challenges", render: (m) => Combat.renderCombat(m) },
   { path: "rules", label: "Rules", icon: "rules", nav: "more", desc: "Glossary and the full rules library", render: (m, arg) => Screens.renderRules(m, arg) },
-  { path: "heroes", label: "Heroes & team", icon: "hero", nav: "more", desc: "Your roster, published heroes, the team and base", render: (m) => Screens.renderHeroes(m) },
+  { path: "heroes", label: "Heroes & team", icon: "hero", nav: "more", desc: "Your heroes, heroes from the comic, the team and its base", render: (m) => Screens.renderHeroes(m) },
   { path: "compendium", label: "NPCs", icon: "npcs", nav: "more", desc: "Profiles, creatures, adversaries, heroes", render: (m) => Screens.renderCompendium(m) },
   { path: "story", label: "Story", icon: "journal", nav: "more", desc: "Crisis Mode as a story you play and write", render: (m) => Story.renderStory(m), gate: () => Settings.soloMode() },
   { path: "solo", label: "Solo", icon: "solo", nav: "more", desc: "The Crisis Mode board: timers, crises, oracles", render: (m) => Solo.renderSolo(m), gate: () => Settings.soloMode() },
